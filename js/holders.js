@@ -48,31 +48,46 @@ export async function searchHolders(text, max = 5) {
   return hits.slice(0, max);
 }
 
-// ───── Rozpoznání držitele z nápisů na voze (jen Výkaz vozů, verze 37) ─────
-// Seznam ze Závad zná u držitele kód a zkratku z registru organizací, ne značku na voze (VKM, „CZ-ČDC“ u čísla
-// vozu). Držitel se pozná podle:
-//  1. značky na voze, kterou vozmistr už jednou přiřadil k držiteli ze seznamu (pamatuje se v telefonu, learnMark),
-//  2. značky, která se shoduje se zkratkou v seznamu (ČDC = ČD Cargo, TWA, WASCO, LTB, VKSWU, BFL …; na fotkách
-//     uživatele asi třetina značek – DB, GATXD, VTGCH, AAEC, RCW, ERSA zkratku v seznamu jinou nebo žádnou),
+// ───── Rozpoznání držitele z nápisů na voze (jen Výkaz vozů, verze 37, značky z registru ERA od verze 38) ─────
+// Značka držitele (VKM, „CZ-ČDC“ u čísla vozu) určuje držitele podle registru značek ERA/OTIF – data/znacky.json
+// (tools/znacky.py, kód doplněný ze seznamu Závad, když tam je stejná firma). Zkratka v seznamu Závad je z registru
+// organizací a se značkou se shoduje jen někdy (ve v37: CZ-MTR → „MTR Nordic AB“ místo METRANS Rail). Držitel se pozná
+// podle:
+//  1. značky, ke které vozmistr už jednou vybral držitele ze seznamu (pamatuje se v telefonu, learnMark),
+//  2. značky v registru značek (název ze seznamu Závad, když má držitel kód, jinak název z registru),
 //  3. názvu firmy z nápisu s adresou držitele („BLG AutoRail GmbH“, „Chládek a Tintěra a.s.“).
-// Značka, kterou nejde přiřadit, se jen ukáže (vozmistr držitele vybere ze seznamu a příště se značka pozná).
+// Značka, kterou registr nezná (špatně přečtená nebo nová), se jen ukáže.
 
-// Kód státu před značkou držitele (mezinárodní poznávací značky, TSI: „CZ-ČDC“, „D-DB“, „A-RCW“, „CH-WASCO“)
-const VKM_COUNTRY = {
-  A: 'Austria', B: 'Belgium', BG: 'Bulgaria', BIH: 'Bosnia', BY: 'Belarus', CH: 'Switzerland', CZ: 'Czechia', D: 'Germany',
-  DK: 'Denmark', E: 'Spain', EST: 'Estonia', F: 'France', FIN: 'Finland', GB: 'United Kingdom', GR: 'Greece', H: 'Hungary',
-  HR: 'Croatia', I: 'Italy', IRL: 'Ireland', L: 'Luxembourg', LT: 'Lithuania', LV: 'Latvia', MK: 'Macedonia', MNE: 'Montenegro',
-  N: 'Norway', NL: 'Netherlands', P: 'Portugal', PL: 'Poland', RO: 'Romania', RUS: 'Russia', S: 'Sweden', SK: 'Slovakia',
-  SLO: 'Slovenia', SRB: 'Serbia', TR: 'Turkey', UA: 'Ukraine',
-};
+// Kód státu registrace před značkou (mezinárodní poznávací značky, TSI: „CZ-ČDC“, „D-DB“, „A-RCW“, „CH-WASCO“).
+// Stát držitele v registru může být jiný (SK-LTB = LOKO TRANS z Česka), proto se značka hledá bez něj.
+const VKM_COUNTRY = ['A', 'B', 'BG', 'BIH', 'BY', 'CH', 'CZ', 'D', 'DK', 'E', 'EST', 'F', 'FIN', 'GB', 'GR', 'H', 'HR', 'I',
+  'IRL', 'L', 'LT', 'LV', 'MK', 'MNE', 'N', 'NL', 'P', 'PL', 'RO', 'RUS', 'S', 'SK', 'SLO', 'SRB', 'TR', 'UA'];
 // Značka = 2–5 písmen za kódem státu a pomlčkou; za ní nesmí pokračovat písmeno ani další pomlčka („KE-GP-A“ je brzda).
 // Před kódem státu smí být číslice („80D-DB“ – kód státu z čísla vozu nalepený na značku).
-const VKM = new RegExp(`(?:^|[^A-Za-zÀ-ž])(${Object.keys(VKM_COUNTRY).join('|')})\\s?-\\s?([A-ZÀ-Ž]{2,5})(?![A-Za-zÀ-ž-])`, 'g');
+const VKM = new RegExp(`(?:^|[^A-Za-zÀ-ž])(${VKM_COUNTRY.join('|')})\\s?-\\s?([A-ZÀ-Ž]{2,5})(?![A-Za-zÀ-ž-])`, 'g');
 
 // Slova, která o firmě nic neříkají (právní forma, spojky) – v názvu ani v nápisu se neberou v úvahu
 const NOISE = new Set(['as', 'gmbh', 'ag', 'sa', 'sas', 'spa', 'srl', 'sro', 'spol', 'sp', 'oo', 'kft', 'zrt', 'nv', 'bv',
   'ab', 'oy', 'oyj', 'ltd', 'limited', 'co', 'kg', 'mbh', 'ges', 'eood', 'ad', 'doo', 'plc', 'inc', 'se', 'und', 'and', 'et']);
 const squash = (s) => fold(s).split(' ').filter((w) => w.length > 1 && !NOISE.has(w)).join('');
+/** Značka latinkou bez diakritiky, jak je v registru („ČDC“ → „CDC“). */
+const markKey = (code) => fold(code).replace(/ /g, '').toUpperCase();
+
+let marksRegister = null;
+/** Registr značek: Map značka → { name, country, code } (načte se jednou, jako seznam držitelů). */
+function loadMarks() {
+  marksRegister ??= fetch(new URL('../data/znacky.json', import.meta.url))
+    .then((r) => {
+      if (!r.ok) throw new Error(`HTTP ${r.status}`);
+      return r.json();
+    })
+    .then((d) => new Map(d.znacky.map(([mark, name, country, code]) => [mark, { name, country, code }])))
+    .catch((e) => {
+      marksRegister = null;
+      throw e;
+    });
+  return marksRegister;
+}
 
 const MARKS_KEY = 'vykaz:znacky-drzitelu';
 function learnedMarks() {
@@ -100,19 +115,13 @@ export function holderMarks(lines) {
 }
 
 /**
- * Čtečka držitele: načte seznam a vrátí funkci (lines) → { holder: { code, name } | null, mark, how } | null,
- * how = 'znacka' (značka v seznamu nebo zapamatovaná), 'nazev' (název firmy v nápisu), null (jen značka).
+ * Čtečka držitele: načte seznam a registr značek a vrátí funkci (lines) → { holder: { code, name } | null, mark, how }
+ * | null; how = 'znacka' (zapamatovaná značka nebo registr značek), 'nazev' (název firmy v nápisu), null (jen značka).
+ * Držitel z registru, který v seznamu Závad není, má code ''.
  */
 export async function holderReader() {
-  const list = await loadHolders();
+  const [list, register] = await Promise.all([loadHolders(), loadMarks()]);
   const byCode = new Map(list.map((h) => [h.code, h]));
-  const byShort = new Map();
-  for (const h of list) {
-    const k = squash(h.short);
-    if (k.length < 2) continue;
-    if (!byShort.has(k)) byShort.set(k, []);
-    byShort.get(k).push(h);
-  }
   // podpis názvu = slova bez právní formy dohromady; krátký podpis jen jako celé slovo nápisu
   const names = list.map((h) => ({ h, sig: squash(h.name) })).filter((x) => x.sig.length >= 5);
   const learned = learnedMarks();
@@ -125,10 +134,8 @@ export async function holderReader() {
       if (code && byCode.has(code)) return { holder: pick(byCode.get(code)), mark: m.mark, how: 'znacka' };
     }
     for (const m of marks) {
-      let hits = byShort.get(squash(m.code)) ?? [];
-      // stejná zkratka u více firem (TWA = TRANSWAGGON GmbH i AB): rozhodne stát ze značky
-      if (hits.length > 1) hits = hits.filter((h) => (h.address ?? '').endsWith(VKM_COUNTRY[m.country]));
-      if (hits.length === 1) return { holder: pick(hits[0]), mark: m.mark, how: 'znacka' };
+      const r = register.get(markKey(m.code));
+      if (r) return { holder: byCode.has(r.code) ? pick(byCode.get(r.code)) : { code: '', name: r.name }, mark: m.mark, how: 'znacka' };
     }
     let best = null;
     for (const l of lines) {

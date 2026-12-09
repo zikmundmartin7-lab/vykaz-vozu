@@ -59,6 +59,13 @@ Kódy organizací (RICS / kód ERA, 4 znaky), názvy, zkratky, adresy a e-maily 
 - Zdroj: Evropská agentura pro železnice (ERA), registr kódů organizací, <https://teleref.era.europa.eu/> (Download Organisation Codes), podmínky užití <https://teleref.era.europa.eu/termsOfUsage-OCR-v1.0.pdf>
 - Veřejná referenční data pro výměnu údajů v železniční dopravě.
 
+### Značky držitelů vozů – `data/znacky.json`
+
+Značky držitelů (Vehicle Keeper Marking, VKM – „CZ-ČDC“ u čísla vozu), názvy a státy držitelů, jen značky v užívání, pro rozpoznání držitele skenerem (`js/holders.js`). Převod tabulky skriptem `tools/znacky.py`; kód organizace je doplněný z `data/drzitele.json`, když tam je stejná firma.
+
+- Zdroj: Evropská agentura pro železnice (ERA) a OTIF, registr značek držitelů vozidel (Vehicle Keeper Marking Register, `iu-vkm-publiclist-NNN.xlsx`), <https://www.era.europa.eu/domains/registers/vkm_en>
+- Veřejný registr; reprodukce obsahu webu ERA je dovolena s uvedením zdroje, není-li uvedeno jinak (ERA, Disclaimer and Copyright Notice, <https://www.era.europa.eu/content/disclaimer-and-copyright-notice>).
+
 ## Texty licencí
 
 ### Preact (MIT)

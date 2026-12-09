@@ -60,7 +60,7 @@ export function holderVotes() {
   return {
     add(r) {
       if (!r) return;
-      const k = r.holder ? `h${r.holder.code}` : `m${r.mark}`;
+      const k = r.holder ? `h${r.holder.code || r.holder.name}` : `m${r.mark}`;
       const v = votes.get(k) ?? { ...r, n: 0 };
       votes.set(k, { ...v, mark: v.mark ?? r.mark, n: v.n + (r.holder ? 1 : 0.5) });
     },
@@ -69,13 +69,13 @@ export function holderVotes() {
   };
 }
 
-/** Držitel pod přečteným číslem: název ze seznamu, nebo jen značka z vozu. */
+/** Držitel pod přečteným číslem: název ze seznamu nebo z registru značek, nebo jen značka z vozu. */
 export function HolderNote({ found }) {
   const h = found?.holder;
   if (!h) return null;
   return html`<p class="small muted holder-note">${h.holder
     ? html`Držitel: <b>${h.holder.name}</b>${h.mark ? ` (značka ${h.mark})` : ''}`
-    : html`Značka držitele na voze: <b>${h.mark}</b> – v seznamu není, držitele vyberte v kartě vozu.`}</p>`;
+    : html`Značka držitele na voze: <b>${h.mark}</b> – v registru značek není, držitele vyberte v kartě vozu.`}</p>`;
 }
 
 // Výřez snímku kolem řádků, ze kterých se číslo složilo (ke kontrole), jako obrázek do panelu.

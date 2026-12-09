@@ -88,7 +88,9 @@ function HolderField({ e, update }) {
   }, [name, typing]);
   const shown = matches.filter((h) => !(h.name === name && h.code === e.holder_code));
   const notes = [e.holder_mark && html`Značka na voze: <b>${e.holder_mark}</b>`,
-    e.holder?.trim() && !e.holder_code && !shown.length && 'název není ze seznamu držitelů'].filter(Boolean);
+    // držitel z registru značek, který seznam nezná, má kód '' (napsaný název null)
+    e.holder?.trim() && !e.holder_code && !shown.length
+      && (e.holder_code === '' ? 'držitel podle registru značek, v seznamu držitelů není' : 'název není ze seznamu držitelů')].filter(Boolean);
   function pick(h) {
     update({ holder: h.name, holder_code: h.code });
     setTyping(false);
@@ -105,7 +107,7 @@ function HolderField({ e, update }) {
         toast(`Držitel: ${r.holder.name}.`);
       } else if (r?.mark) {
         update({ holder_mark: r.mark });
-        toast(`Značka ${r.mark} v seznamu držitelů není – napište název a vyberte držitele.`);
+        toast(`Značka ${r.mark} v registru značek není – napište název a vyberte držitele.`);
       } else toast('Držitele se z fotky nepodařilo poznat – napište název a vyberte ze seznamu.');
     } catch (err) {
       toast(`Fotku se nepodařilo přečíst: ${err.message}`);
