@@ -177,22 +177,25 @@ button.chip { cursor: pointer; font-size: .95rem; padding: .35rem .7rem; }
 .scanner { position: fixed; inset: 0; z-index: 50; background: #000; color: #fff; display: flex; flex-direction: column; }
 .scanner .view { position: relative; flex: 1; overflow: hidden; }
 .scanner video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
-.scanner .guide {
-  position: absolute; left: 7%; right: 7%; top: 30%; height: 26%;
-  border: 3px solid rgba(255, 255, 255, .9); border-radius: 14px;
-  box-shadow: 0 0 0 100vmax rgba(0, 0, 0, .45);
-}
-.scanner .guide.hit { border-color: #51cf66; }
+/* Bez rámečku (verze 37, přání uživatele 9. 12., jako Závady vozů v246): čte se celý obraz, přečtené číslo orámuje
+   zeleně celý obraz. Obraz už není ztmavený – nápověda a přečtený text mají vlastní tmavý podklad. */
+.scanner .view.hit::after { content: ''; position: absolute; inset: 0; border: 4px solid #51cf66; pointer-events: none; z-index: 3; }
 .scanner .top {
   position: absolute; top: 0; left: 0; right: 0; display: flex; align-items: center; gap: .5rem;
   padding: max(.5rem, env(safe-area-inset-top)) .75rem .5rem;
 }
 .scanner .top .iconbtn { color: #fff; background: rgba(0, 0, 0, .35); }
-.scanner .tip { position: absolute; left: 0; right: 0; top: calc(30% - 2.6rem); text-align: center; font-size: .95rem; text-shadow: 0 1px 3px #000; }
-.scanner .reading {
-  position: absolute; left: 0; right: 0; top: calc(56% + .8rem); text-align: center;
-  font-size: 1.3rem; font-weight: 700; letter-spacing: .05em; text-shadow: 0 1px 3px #000; font-variant-numeric: tabular-nums;
+.scanner .tip, .scanner .reading {
+  position: absolute; left: 50%; transform: translateX(-50%); width: max-content; max-width: calc(100% - 2rem);
+  padding: .35rem .8rem; border-radius: 12px; background: rgba(0, 0, 0, .6); text-align: center; text-shadow: 0 1px 3px #000;
 }
+.scanner .tip { top: calc(max(.5rem, env(safe-area-inset-top)) + 58px); font-size: .95rem; }
+.scanner .view:has(.jas) .tip { top: calc(max(.5rem, env(safe-area-inset-top)) + 108px); }   /* pod posuvníkem jasu */
+.scanner .reading {
+  bottom: 1rem; font-size: 1.3rem; font-weight: 700; letter-spacing: .05em; font-variant-numeric: tabular-nums;
+}
+.scanner .reading:empty { display: none; }
+.scanner .holder-note { text-align: center; margin: 0 0 .5rem; }
 .scanner .panel {
   background: #fff; color: var(--text); border-radius: 18px 18px 0 0;
   padding: 16px 16px max(16px, env(safe-area-inset-bottom));
@@ -219,9 +222,8 @@ button.chip { cursor: pointer; font-size: .95rem; padding: .35rem .7rem; }
 
 .trainer .still { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; background: #000; }
 .boxes { position: absolute; inset: 0; pointer-events: none; }
-/* rámeček čísla vozu jako ve skeneru, vlevo od seznamu kroků; rámečky nápisů pod ním zůstávají k ťuknutí */
-.trainer .guide { left: 12px; right: 158px; pointer-events: none; }
-.trainer .reading { right: 146px; font-size: 1.1rem; }
+/* krok čísla vozu čte celý obraz jako skener; přečtený text uprostřed vlevo od seznamu kroků (dole je zadání kroku) */
+.trainer .reading { left: calc((100% - 150px) / 2); bottom: auto; top: 50%; max-width: calc(100% - 180px); font-size: 1.1rem; }
 /* rámeček „zblízka“ u kroků pro síť na polohu: ukazuje velikost, síť ale vidí celý snímek (proto bez ztmavení okolí);
    vlevo od seznamu kroků */
 .closeup {
@@ -233,12 +235,11 @@ button.chip { cursor: pointer; font-size: .95rem; padding: .35rem .7rem; }
   position: absolute; left: 50%; top: -.4rem; transform: translate(-50%, -100%); white-space: nowrap;
   padding: .2rem .55rem; border-radius: 8px; background: rgba(0, 0, 0, .6); color: #ffd43b; font-size: .8rem; font-weight: 700;
 }
+/* místa přečtených nápisů k ťuknutí – od verze 37 bez rámečků (přání uživatele 9. 12.), jen neviditelná tlačítka */
 .box {
   position: absolute; pointer-events: auto; padding: 0; cursor: pointer;
-  border: 2px solid rgba(255, 255, 255, .75); border-radius: 4px; background: rgba(255, 255, 255, .06);
+  border: 0; border-radius: 4px; background: transparent; -webkit-tap-highlight-color: transparent;
 }
-.box.hit { border-color: #51cf66; border-width: 3px; background: rgba(81, 207, 102, .18); }
-.box.tap { border-color: #ffd43b; border-width: 3px; background: rgba(255, 212, 59, .2); }
 /* seznam sahá až dolů a položky se zmenší, aby se vešly všechny kroky i na nízký displej */
 .steplist {
   position: absolute; right: 8px; top: calc(max(.5rem, env(safe-area-inset-top)) + 52px); bottom: 8px;

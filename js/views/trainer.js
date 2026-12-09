@@ -1,8 +1,9 @@
 // Trénink: vozmistr obchází vůz s kamerou a aplikace ho vede po údajích v pořadí obchůzky
 // (seznam kroků vpravo; ťuknutí = přejít na krok, přetažení = změnit pořadí, pamatuje se v telefonu).
-// Kamera čte text v celém záběru, kolem přečtených nápisů kreslí rámečky a navrhne hodnotu. Číslo vozu se čte
-// jako ve skeneru (a v Závadách vozů) jen v rámečku a přečtené se ukáže s výřezem snímku k porovnání.
-// Vozmistr ji potvrdí, opraví, nebo ťukne na správný nápis. Každé potvrzení uloží snímek, přečtený text
+// Kamera čte text v celém záběru a navrhne hodnotu. Číslo vozu se čte jako ve skeneru (celá viditelná část obrazu)
+// a přečtené se ukáže s výřezem snímku k porovnání. Rámečky kolem přečtených nápisů se od verze 37 nekreslí (přání
+// uživatele 9. 12.), na nápis v obraze jde ale dál ťuknout.
+// Vozmistr hodnotu potvrdí, opraví, nebo ťukne na správný nápis. Každé potvrzení uloží snímek, přečtený text
 // a označený nápis jako trénovací příklad; po posledním kroku se údaje uloží k vozu.
 
 import { html, useEffect, useRef, useState } from '../../vendor/preact-htm.js';
@@ -19,7 +20,7 @@ import { Icon, Seg, PhotoButton, WagonNumber, vibrate, toast } from '../ui.js';
 import { useCameraLight, LightButtons, BrightnessSlider, applyGain } from '../light.js';
 import { handBrakeFrame, hull } from '../frame.js';
 import { seriesInfo, axlesText } from '../series.js';
-import { DECAY, ACCEPT, MAYBE, MAX_MAYBE, guideRegion, grab, shot } from './scanner.js';
+import { DECAY, ACCEPT, MAYBE, MAX_MAYBE, LIVE_DET, visibleRegion, grab, shot, twoSure } from './scanner.js';
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const MAX_SIDE = 1280;    // ukládaný snímek pro trénink
@@ -234,14 +235,13 @@ export function Trainer({ onClose }) {
   const offered = useRef(new Set());                  // kroky, jejichž přečtený údaj se už sám nabídl (znovu se nenabízí)
   const [busy, setBusy] = useState(false);
   const [, setTick] = useState(0);
-  // krok čísla vozu jako skener: čte se jen rámeček, přijaté číslo se ukáže s výřezem snímku
-  const guideRef = useRef();
+  // krok čísla vozu jako skener: čte se viditelná část obrazu, přijaté číslo se ukáže s výřezem snímku
   const [found, setFound] = useState(null);          // přijaté číslo { number, filled, lines, shot, frame }
   const [maybe, setMaybe] = useState([]);            // nabídnutá čísla (jen platná kontrolní číslice), stejně
   const offeredNums = useRef([]);
   const numVotes = useRef(new Map());                // číslo → { sure, valid } (hlasování jako ve skeneru)
   const knownNums = useRef(null);                    // indexWagons(paměť vozů): doplní nepřečtený začátek čísla
-  const [reading, setReading] = useState('');        // čísla, která síť právě v rámečku čte
+  const [reading, setReading] = useState('');        // čísla, která síť v kroku čísla vozu právě čte
   const light = useCameraLight();
   const vote = useRef({ main: votes(), t: votes(), color: votes() });
   const catchVote = useRef({});
@@ -276,19 +276,18 @@ export function Trainer({ onClose }) {
       while (!stopped) {
         const { key: k, frozen: fz, found: fd } = live.current;
         if (fz || fd || !k || video.readyState < 2) { numVotes.current.clear(); await sleep(150); continue; }
-        // číslo vozu jen z rámečku (jako ve skeneru), ostatní kroky z celého záběru
-        const inGuide = FIELD[k].type === 'number';
-        if (inGuide && !guideRef.current) { await sleep(60); continue; }
-        const c = applyGain(inGuide ? grab(video, guideRegion(video, guideRef.current), document.createElement('canvas'))
+        // číslo vozu jako ve skeneru z viditelné části obrazu (řádky hledané v 1280 px), ostatní kroky z celého záběru
+        const asScanner = FIELD[k].type === 'number';
+        const c = applyGain(asScanner ? grab(video, visibleRegion(video), document.createElement('canvas'))
           : grabFrame(video, video.videoWidth, video.videoHeight, READ_SIDE), live.current.gain);
         // u přestavovačů se text nečte (nic v něm nehledáme), jen se snímek předá síti – dokud ale není potvrzené
         // číslo vozu, čte se i tam, aby se číslo zachytilo v kterémkoli kroku
         const needsText = FIELD[k].type !== 'switch' || FIELD[k].key === 'blocks' || live.current.values.cislo === undefined;
-        const lines = needsText ? await readText(c).catch(() => []) : [];
+        const lines = needsText ? await readText(c, asScanner ? { maxSide: LIVE_DET } : {}).catch(() => []) : [];
         if (stopped || live.current.frozen || live.current.found || live.current.key !== k) continue;
-        const fr = { canvas: c, lines, w: c.width, h: c.height, guide: inGuide };
+        const fr = { canvas: c, lines, w: c.width, h: c.height };
         setFrame(fr);
-        if (inGuide) setReading(lines.filter((l) => /\d/.test(l.text)).map((l) => l.text).join('  ').slice(0, 40));
+        if (asScanner) setReading(lines.filter((l) => /\d/.test(l.text)).map((l) => l.text).join('  ').slice(0, 40));
         await suggest(FIELD[k], c, lines, false, fr);
         if (lines.length) collect(k, fr);
         await sleep(needsText ? 60 : 400);
@@ -432,9 +431,10 @@ export function Trainer({ onClose }) {
     if (keep) return;
     const votes = numVotes.current;
     for (const [k, x] of votes) votes.set(k, { sure: x.sure * DECAY, valid: x.valid * DECAY });
+    const two = twoSure(cands);   // čísla dvou vozů v obraze – samo nepřijmout žádné
     for (const c of cands) {
       const x = votes.get(c.number) ?? { sure: 0, valid: 0 };
-      votes.set(c.number, { sure: x.sure + (c.sure ? 2 : 0), valid: x.valid + 1 });
+      votes.set(c.number, { sure: x.sure + (c.sure && !two ? 2 : 0), valid: x.valid + 1 });
     }
     const best = [...votes].sort((a, b) => b[1].sure - a[1].sure)[0];
     if (best && best[1].sure >= ACCEPT) {
@@ -902,18 +902,14 @@ export function Trainer({ onClose }) {
     goTo(order[0], {}, {});
   }
 
-  // rámečky kolem přečtených řádků
+  // místa přečtených řádků k ťuknutí (od verze 37 neviditelná – bez rámečků)
   const hit = new Set(tapped !== null ? [tapped] : [...(cand?.lines ?? []), ...(field?.type === 'weight' ? cand2?.lines ?? [] : [])]);
   let boxes = null;
   // video i zastavený snímek vyplňují celou plochu .view – přepočet se dělá podle ní
   // (zastavený snímek je při prvním vykreslení ještě skrytý a měl by nulovou velikost)
-  // výřez z rámečku čísla vozu leží v živém obraze přesně v rámečku; po přijetí čísla se rámečky nekreslí
-  const inGuide = frame?.guide && !frozen;
-  if (frame && viewRef.current && !done && !(found && !frozen) && (!inGuide || guideRef.current)) {
-    const v = viewRef.current.getBoundingClientRect();
-    const g = inGuide ? guideRef.current.getBoundingClientRect() : null;
-    const { s, ox, oy } = g ? { s: g.width / frame.w, ox: g.left - v.left, oy: g.top - v.top }
-      : mapping(viewRef.current, frame.w, frame.h, frozen ? 'contain' : 'cover');
+  // (snímek čísla vozu je viditelná část obrazu, má poměr stran plochy – stejný přepočet); po přijetí čísla nic
+  if (frame && viewRef.current && !done && !(found && !frozen)) {
+    const { s, ox, oy } = mapping(viewRef.current, frame.w, frame.h, frozen ? 'contain' : 'cover');
     boxes = frame.lines.map((l, i) => html`<button type="button" class=${`box ${hit.has(i) ? (tapped === i ? 'tap' : 'hit') : ''}`}
       style=${`left:${ox + l.x * s}px;top:${oy + l.y * s}px;width:${l.w * s}px;height:${l.h * s}px`}
       aria-label=${l.text} onClick=${() => tapLine(i)}></button>`);
@@ -1060,15 +1056,14 @@ export function Trainer({ onClose }) {
     : field?.wagonKey && known?.[field.wagonKey] != null ? displayValue(field, String(known[field.wagonKey])) : null;
 
   return html`<div class="scanner trainer">
-    <div class="view" ref=${viewRef}>
+    <div class=${`view ${field?.type === 'number' && found && !frozen ? 'hit' : ''}`} ref=${viewRef}>
       ${camera === 'none' && !frozen && html`<div class="msg"><p><b>Kamera není dostupná.</b></p>
         <p class="small">Snímek pořiďte tlačítkem Fotka.</p></div>`}
       <video ref=${videoRef} playsinline muted autoplay hidden=${camera !== 'live' || frozen} style=${light.filter}></video>
       <canvas ref=${stillRef} class="still" hidden=${!frozen}></canvas>
       <div class="boxes">${boxes}</div>
       ${closeup && camera === 'live' && !frozen && html`<div class="closeup" aria-hidden="true"><span>${closeup} ať vyplní rámeček</span></div>`}
-      ${field?.type === 'number' && camera === 'live' && !frozen && html`<div ref=${guideRef} class=${`guide ${found ? 'hit' : ''}`}></div>
-        <div class="reading">${!found && reading}</div>`}
+      ${field?.type === 'number' && camera === 'live' && !frozen && html`<div class="reading">${!found && reading}</div>`}
       ${flash && html`<div class="flash" key=${flash.key}></div>
         <div class="saved-shot" key=${`s${flash.key}`}><img src=${flash.url} alt="" />
           <div><b>Uloženo pro trénink</b><span>${flash.text}</span></div></div>`}
@@ -1088,7 +1083,7 @@ export function Trainer({ onClose }) {
           : caughtFrom ? html`<b>Přečteno už při kroku ${FIELD[caughtFrom].short}</b> – zkontrolujte a potvrďte${
             back.current && back.current !== current ? `, pak zpět na ${FIELD[back.current].short}` : ''}.`
           : closeup ? `${field.hint ? `${field.hint} – ` : ''}zblízka: ${closeup.toLowerCase()} ať vyplní rámeček`
-          : field.type === 'number' && !found && !frozen && camera === 'live' ? 'Namiřte na číslo vozu, ať je celé v rámečku' : field.hint}</div>
+          : field.type === 'number' && !found && !frozen && camera === 'live' ? 'Namiřte kameru na číslo vozu, ať je vidět celé' : field.hint}</div>
       </div>`}
     </div>
 

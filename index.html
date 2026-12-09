@@ -23,7 +23,7 @@
       const q = r ? `?r=${r}` : '';
       const mq = HTMLScriptElement.supports?.('importmap') ? q : ''; // starší Safari: moduly bez razítka
       const modules = ['js/app.js', 'js/version.js', 'js/model.js', 'js/db.js', 'js/ui.js', 'js/ocr.js', 'js/ort.js',
-        'js/brake.js', 'js/xlsx.js', 'js/fields.js', 'js/light.js', 'js/series.js', 'js/frame.js',
+        'js/brake.js', 'js/xlsx.js', 'js/fields.js', 'js/light.js', 'js/series.js', 'js/frame.js', 'js/holders.js',
         'js/views/home.js', 'js/views/report.js', 'js/views/entry.js', 'js/views/scanner.js',
         'js/views/output.js', 'js/views/data.js', 'js/views/trainer.js', 'vendor/preact-htm.js'];
       const imports = Object.fromEntries(modules.map((m) => [`./${m}`, `./${m}${mq}`]));

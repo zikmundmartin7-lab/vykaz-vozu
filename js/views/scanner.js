@@ -1,26 +1,35 @@
-// Skener čísla vozu: živý obraz z kamery, síť průběžně čte text v rámečku. Číslo se přijme samo,
-// když ho přečte dvakrát po sobě a sedí kontrolní číslice, kód státu i rozdělení do skupin; s pouhou platnou
+// Skener čísla vozu: živý obraz z kamery, síť průběžně čte text v celé viditelné části obrazu. Číslo se přijme
+// samo, když ho přečte dvakrát po sobě a sedí kontrolní číslice, kód státu i rozdělení do skupin; s pouhou platnou
 // kontrolní číslicí se jen nabídne a nabídka zůstane, i když kamera z čísla odjede. Ke kontrole se ukáže
 // výřez snímku s číslem nad přečteným číslem. Záloha: fotka fotoaparátem telefonu nebo ruční zadání.
-// Kopie je v Závadách vozů (js/views/scanner.js) – změny čtení držet v obou.
+// Bez rámečku (přání uživatele 9. 12., verze 37; Závady vozů od své verze 246): číslo bývá v jednom řádku i ve dvou
+// až třech pod sebou a do rámečku (85 % šířky × 26 % výšky obrazu) se víceřádkové vešlo až z dálky. Řádky textu se
+// hledají ve zmenšeném obrazu (1280 px), číslice se čtou z plného rozlišení kamery. Dvě různá jistá čísla v obraze
+// (soused v soupravě) se samo nepřijme ani jedno, obě se nabídnou.
+// Ze stejných snímků se čte i držitel vozu (značka u čísla nebo název firmy, js/holders.js) – jen Výkaz vozů.
+// Kopie je v Závadách vozů (js/views/scanner.js) – změny čtení držet v obou (Závady držitele nečtou).
 
 import { html, useEffect, useRef, useState } from '../../vendor/preact-htm.js';
 import { loadOcr, readText } from '../ocr.js';
 import { numberCandidates, formatNumber, indexWagons, isCompleteNumber, toJpeg } from '../model.js';
 import { Icon, NumberInput, PhotoButton, WagonNumber, vibrate } from '../ui.js';
 import { useCameraLight, LightButtons, BrightnessSlider, applyGain } from '../light.js';
+import { holderReader } from '../holders.js';
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-// hlasování, rámeček a výřez ke kontrole bere i krok čísla vozu v tréninku (trainer.js)
+// hlasování, čtení celého obrazu a výřez ke kontrole bere i krok čísla vozu v tréninku (trainer.js)
 export const DECAY = 0.8;      // hlasy z předchozích snímků slábnou
 export const ACCEPT = 3.2;     // „jisté“ číslo (2 body) ve dvou snímcích po sobě
 export const MAYBE = 1.8;      // platná kontrolní číslice aspoň ve dvou snímcích → nabídnout
 export const MAX_MAYBE = 4;    // nabídnutá čísla zůstávají k výběru, při dalších vypadne nejstarší
+export const LIVE_SIDE = 1920; // viditelná část obrazu kamery v plném rozlišení (z něj se čtou nalezené řádky)
+export const LIVE_DET = 1280;  // hledání řádků textu ve zmenšeném obrazu (rychlost)
 
-// Rámeček na obrazovce → výřez ve skutečném obrazu kamery (video je roztažené přes object-fit: cover).
-export function guideRegion(video, guide) {
+// Viditelná část obrazu kamery (video je roztažené přes object-fit: cover, kraje jsou mimo obrazovku);
+// area = jiný prvek na obrazovce, jehož plocha se má vyříznout (jinak celé video).
+export function visibleRegion(video, area = video) {
   const vr = video.getBoundingClientRect();
-  const g = guide.getBoundingClientRect();
+  const g = area.getBoundingClientRect();
   const vw = video.videoWidth;
   const vh = video.videoHeight;
   const scale = Math.max(vr.width / vw, vr.height / vh);
@@ -31,12 +40,42 @@ export function guideRegion(video, guide) {
   return { x, y, w: Math.min(vw - x, g.width / scale), h: Math.min(vh - y, g.height / scale) };
 }
 
-export function grab(video, r, canvas) {
-  const k = Math.min(1, 1280 / r.w);
+export function grab(src, r, canvas, max = LIVE_SIDE) {
+  const k = Math.min(1, max / Math.max(r.w, r.h));
   canvas.width = Math.round(r.w * k);
   canvas.height = Math.round(r.h * k);
-  canvas.getContext('2d', { willReadFrequently: true }).drawImage(video, r.x, r.y, r.w, r.h, 0, 0, canvas.width, canvas.height);
+  canvas.getContext('2d', { willReadFrequently: true }).drawImage(src, r.x, r.y, r.w, r.h, 0, 0, canvas.width, canvas.height);
   return canvas;
+}
+
+/** Dvě různá jistá čísla z různých řádků (bez rámečku bývá v obraze i soused v soupravě) – samo nepřijmout žádné. */
+export function twoSure(cands) {
+  const sure = cands.filter((c) => c.sure);
+  return sure.some((a, i) => sure.slice(i + 1).some((b) => b.number !== a.number && !a.lines.some((l) => b.lines.includes(l))));
+}
+
+// Držitel ze snímků: nejčastěji poznaný (každý snímek jeden hlas), jinak aspoň značka z vozu.
+export function holderVotes() {
+  const votes = new Map();
+  return {
+    add(r) {
+      if (!r) return;
+      const k = r.holder ? `h${r.holder.code}` : `m${r.mark}`;
+      const v = votes.get(k) ?? { ...r, n: 0 };
+      votes.set(k, { ...v, mark: v.mark ?? r.mark, n: v.n + (r.holder ? 1 : 0.5) });
+    },
+    best: () => [...votes.values()].sort((a, b) => Boolean(b.holder) - Boolean(a.holder) || b.n - a.n)[0] ?? null,
+    clear: () => votes.clear(),
+  };
+}
+
+/** Držitel pod přečteným číslem: název ze seznamu, nebo jen značka z vozu. */
+export function HolderNote({ found }) {
+  const h = found?.holder;
+  if (!h) return null;
+  return html`<p class="small muted holder-note">${h.holder
+    ? html`Držitel: <b>${h.holder.name}</b>${h.mark ? ` (značka ${h.mark})` : ''}`
+    : html`Značka držitele na voze: <b>${h.mark}</b> – v seznamu není, držitele vyberte v kartě vozu.`}</p>`;
 }
 
 // Výřez snímku kolem řádků, ze kterých se číslo složilo (ke kontrole), jako obrázek do panelu.
@@ -62,15 +101,18 @@ export function shot(canvas, lines, idx) {
 }
 
 /**
- * onDone({ number, blob }) – blob je fotka s číslem (uloží se pro pozdější trénink).
+ * onDone({ number, blob, holder }) – blob je fotka s číslem (uloží se pro pozdější trénink), holder = držitel ze snímků
+ * ({ holder: { code, name } | null, mark, how } z js/holders.js) nebo null.
  * position(number) – pořadí vozu, pokud už ve výkazu je (jinak null).
  * known() – čísla známých vozů (paměť vozů): doplní začátek čísla, který se na voze nepřečte (přetřené „83“).
  */
 export function Scanner({ onDone, onClose, position, known }) {
   const videoRef = useRef();
-  const guideRef = useRef();
   const pausedRef = useRef(false);
   const knownRef = useRef(null);                // indexWagons(známé vozy)
+  const holderRef = useRef(null);               // čtečka držitele (holderReader)
+  const holders = useRef(null);                 // držitel ze snímků od otevření nebo od Znovu
+  holders.current ??= holderVotes();
   const offeredRef = useRef([]);                // nabídnutá čísla { number, shot } v pořadí, jak přišla
   const [state, setState] = useState('start'); // start | scan | nocamera
   const [ready, setReady] = useState(false);
@@ -84,6 +126,7 @@ export function Scanner({ onDone, onClose, position, known }) {
   // známé vozy se načtou jednou při otevření (z paměti telefonu, bez čekání na signál)
   useEffect(() => {
     known?.().then((list) => { knownRef.current = indexWagons(list); }, () => {});
+    holderReader().then((r) => { holderRef.current = r; }, () => {});
   }, []);
   const light = useCameraLight();
   const gainRef = useRef(1);
@@ -123,20 +166,22 @@ export function Scanner({ onDone, onClose, position, known }) {
       await loadOcr().catch(() => {});
       const canvas = document.createElement('canvas');
       while (!stopped) {
-        if (pausedRef.current || video.readyState < 2 || !guideRef.current) {
+        if (pausedRef.current || video.readyState < 2 || !video.videoWidth) {
           votes.clear();
           await sleep(150);
           continue;
         }
-        applyGain(grab(video, guideRegion(video, guideRef.current), canvas), gainRef.current);
-        const lines = await readText(canvas).catch(() => []);
+        applyGain(grab(video, visibleRegion(video), canvas), gainRef.current);
+        const lines = await readText(canvas, { maxSide: LIVE_DET }).catch(() => []);
         if (stopped || pausedRef.current) continue;
         setReading(lines.filter((l) => /\d/.test(l.text)).map((l) => l.text).join('  ').slice(0, 40));
+        holders.current.add(holderRef.current?.(lines));
         for (const [k, v] of votes) votes.set(k, { sure: v.sure * DECAY, valid: v.valid * DECAY });
         const cands = numberCandidates(lines, knownRef.current).filter((c) => c.valid).slice(0, 3);
+        const two = twoSure(cands);
         for (const c of cands) {
           const v = votes.get(c.number) ?? { sure: 0, valid: 0 };
-          votes.set(c.number, { sure: v.sure + (c.sure ? 2 : 0), valid: v.valid + 1 });
+          votes.set(c.number, { sure: v.sure + (c.sure && !two ? 2 : 0), valid: v.valid + 1 });
         }
         // Samo se přijme jen „jisté“ číslo; s pouhou platnou kontrolní číslicí se jen nabídne k ťuknutí.
         const best = [...votes].sort((a, b) => b[1].sure - a[1].sure)[0];
@@ -144,11 +189,11 @@ export function Scanner({ onDone, onClose, position, known }) {
           vibrate(80);
           const c = cands.find((x) => x.number === best[0]);
           const shown = shot(canvas, lines, c?.lines);
-          setFound({ number: best[0], filled: c?.filled, blob: await toJpeg(canvas), shot: shown });
+          setFound({ number: best[0], filled: c?.filled, blob: await toJpeg(canvas), shot: shown, holder: holders.current.best() });
         } else {
           // výřez ke kontrole jen jednou, když se číslo poprvé nabídne (převod na obrázek něco stojí)
           offer(cands.filter((c) => votes.get(c.number).valid >= MAYBE && !isOffered(c.number))
-            .map((c) => ({ number: c.number, filled: c.filled, blob: null, shot: shot(canvas, lines, c.lines) })));
+            .map((c) => ({ number: c.number, filled: c.filled, blob: null, shot: shot(canvas, lines, c.lines), holders: holders.current })));
         }
         await sleep(60);
       }
@@ -167,13 +212,16 @@ export function Scanner({ onDone, onClose, position, known }) {
       const lines = await readText(bmp, { maxSide: 1600 });
       const cands = numberCandidates(lines, knownRef.current).filter((x) => x.valid);
       const blob = await toJpeg(bmp);
+      const h = holderVotes();
+      h.add(holderRef.current?.(lines));
+      const holder = h.best();
       // Samo se přijme jen „jisté“ číslo jako u kamery. Jediné číslo s platnou kontrolní číslicí bývá náhoda
       // (složené z údajů tabulek: 429.0, 1500 kg, 11.19 m …), proto se jen nabídne.
       const sure = cands.find((x) => x.sure);
-      if (sure) setFound({ number: sure.number, filled: sure.filled, blob, shot: shot(bmp, lines, sure.lines) });
+      if (sure) setFound({ number: sure.number, filled: sure.filled, blob, shot: shot(bmp, lines, sure.lines), holder });
       else {
         // fotka k nabídnutému číslu se uloží jako dřív u jediného čísla (číslo potvrdí ťuknutí)
-        offer(cands.slice(0, 3).map((x) => ({ number: x.number, filled: x.filled, blob, shot: shot(bmp, lines, x.lines) })));
+        offer(cands.slice(0, 3).map((x) => ({ number: x.number, filled: x.filled, blob, shot: shot(bmp, lines, x.lines), holder })));
         setError(cands.length > 1 ? 'Na fotce je víc možných čísel – ťukněte na správné.'
           : cands.length ? 'Číslo se nepodařilo přečíst jistě – když souhlasí, ťukněte na něj.'
             : 'Číslo se z fotky nepodařilo přečíst. Vyfoťte ho zblízka, nebo ho zadejte ručně.');
@@ -185,17 +233,20 @@ export function Scanner({ onDone, onClose, position, known }) {
   }
 
   const pos = found && position(found.number);
-  const tip = !ready ? 'Načítám rozpoznávání…' : 'Namiřte na číslo vozu, ať je celé v rámečku';
+  const tip = !ready ? 'Načítám rozpoznávání…' : 'Namiřte kameru na číslo vozu, ať je vidět celé';
+  // nabídnuté číslo z kamery: držitel ze snímků do chvíle ťuknutí
+  const choose = (m) => setFound(m.holders ? { ...m, holders: undefined, holder: m.holders.best() } : m);
+  const again = () => { holders.current.clear(); setFound(null); };
 
+  // bez rámečku: přečtené číslo orámuje zeleně celý obraz
   return html`<div class="scanner">
-    <div class="view">
+    <div class=${`view ${found && state === 'scan' ? 'hit' : ''}`}>
       ${state === 'nocamera'
         ? html`<div class="msg">
             <p><b>Kamera není dostupná.</b></p>
             <p class="small">Povolte aplikaci přístup ke kameře, nebo číslo vyfoťte fotoaparátem či zadejte ručně.</p>
           </div>`
         : html`<video ref=${videoRef} playsinline muted autoplay style=${light.filter}></video>
-            <div ref=${guideRef} class=${`guide ${found ? 'hit' : ''}`}></div>
             <div class="tip">${busy ? 'Čtu fotku…' : tip}</div>
             <div class="reading">${!found && reading}</div>`}
       <div class="top">
@@ -217,10 +268,11 @@ export function Scanner({ onDone, onClose, position, known }) {
               ${pos ? html`<b class="err">Vůz už ve výkazu je (${pos}. vůz).</b>`
                 : found.shot ? 'Nahoře snímek, pod ním přečtené číslo – porovnejte je.' : 'Kontrolní číslice sedí. Zkontrolujte číslo s vozem.'}
             </p>
+            <${HolderNote} found=${found} />
             ${found.filled && html`<p class="small muted" style="text-align:center"><b>Začátek čísla se na voze nepřečetl</b> – doplněný podle ${found.filled === 'vuz'
               ? 'vozu se stejným koncem čísla, který aplikace zná' : 'vozů stejné řady, které aplikace zná'}. Porovnejte ho s vozem.</p>`}
             <div class="row">
-              <button class="btn" style="flex:1" onClick=${() => setFound(null)}>Znovu</button>
+              <button class="btn" style="flex:1" onClick=${again}>Znovu</button>
               <button class="btn" style="flex:1" onClick=${() => { setManual(found.number); setFound(null); }}>Opravit</button>
               <button class="btn ok big" style="flex:2" onClick=${() => onDone(found)}>
                 <${Icon} name="check" /> ${pos ? 'Otevřít' : 'Použít'}</button>
@@ -230,11 +282,11 @@ export function Scanner({ onDone, onClose, position, known }) {
               <div class="row">
                 <button class="btn" style="flex:1" onClick=${() => setManual(null)}>Zpět ke kameře</button>
                 <button class="btn primary" style="flex:1" disabled=${!isCompleteNumber(manual)}
-                  onClick=${() => onDone({ number: manual, blob: null })}>Použít</button>
+                  onClick=${() => onDone({ number: manual, blob: null, holder: holders.current.best() })}>Použít</button>
               </div>`
           : html`${maybe.length > 0 && html`<p class="small muted" style="margin-top:0">Možná je to (ťukněte pro kontrolu):</p>
                 <div class="chips" style="margin-bottom:.8rem">
-                  ${maybe.map((m) => html`<button class="chip" onClick=${() => setFound(m)}>${formatNumber(m.number)}</button>`)}
+                  ${maybe.map((m) => html`<button class="chip" onClick=${() => choose(m)}>${formatNumber(m.number)}</button>`)}
                 </div>`}
               <div class="row">
                 <button class="btn" style="flex:1" onClick=${() => setManual('')}>Zadat ručně</button>

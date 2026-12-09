@@ -5,8 +5,9 @@
 import { html, useEffect, useRef, useState } from '../../vendor/preact-htm.js';
 import {
   SWITCHES, BRAKE_WEIGHTS, BRAKE_WEIGHTS_HALF, BLOCKS, WAGON_FIELDS, optionLabel, bwFor, wantedLoad, entryMassKg, trackClass, wagonWarnings,
-  ridFromLines, wagonFromEntry, renumberEntry, formatNumber, fmt, num, uid, toJpeg, isCompleteNumber, handForceInfo,
+  ridFromLines, wagonFromEntry, renumberEntry, formatNumber, fmt, num, uid, toJpeg, isCompleteNumber, handForceInfo, HOLDER_KEYS,
 } from '../model.js';
+import { holderReader, learnMark, loadHolders, searchHolders } from '../holders.js';
 import { db } from '../db.js';
 import { seriesInfo } from '../series.js';
 import { readText } from '../ocr.js';
@@ -22,6 +23,7 @@ function labelFor(kind, e) {
   if (kind === 'rid') return `${e.rid_icn}/${e.rid_un}`;
   if (kind === 'napis') {
     const { number, updated_at, ...w } = wagonFromEntry(e);
+    for (const k of HOLDER_KEYS) delete w[k];   // držitel se z nápisů nečte (popisek fotek beze změny)
     return JSON.stringify(w);
   }
   return e[kind];
@@ -67,6 +69,60 @@ function loadHint(e) {
   if (want) return html`<div class="hint">Poloha odpovídá dopravní hmotnosti ${t(kg / 1000)} (přestavná hmotnost ${change}).</div>`;
   if (num(e.change_t) !== null) return html`<div class="hint">Přestavná hmotnost ${change} – po zadání nákladu aplikace zkontroluje polohu.</div>`;
   return null;
+}
+
+// Držitel vozu (verze 37): při psaní názvu se nabídnou držitelé ze seznamu (data/drzitele.json, převzatý ze Závad
+// vozů, jako pole Držitel vozu u nové závady), výběr uloží i kód; přepsaný název kód smaže. Fotka (nápis s názvem
+// firmy nebo značka u čísla) se jen přečte, neukládá se. Držitele vybraného ke značce z vozu, kterou seznam nezná
+// („D-GATXD“), si telefon zapamatuje a skener ho příště pozná sám.
+function HolderField({ e, update }) {
+  const [typing, setTyping] = useState(false);
+  const [matches, setMatches] = useState([]);
+  const [busy, setBusy] = useState(false);
+  const name = e.holder ?? '';
+  useEffect(() => {
+    let live = true;
+    if (!typing) { setMatches([]); return undefined; }
+    searchHolders(name).then((m) => { if (live) setMatches(m); }, () => {});
+    return () => { live = false; };
+  }, [name, typing]);
+  const shown = matches.filter((h) => !(h.name === name && h.code === e.holder_code));
+  const notes = [e.holder_mark && html`Značka na voze: <b>${e.holder_mark}</b>`,
+    e.holder?.trim() && !e.holder_code && !shown.length && 'název není ze seznamu držitelů'].filter(Boolean);
+  function pick(h) {
+    update({ holder: h.name, holder_code: h.code });
+    setTyping(false);
+    learnMark(e.holder_mark, h.code);
+  }
+  async function fromPhoto(file) {
+    setBusy(true);
+    try {
+      const [read, lines] = await Promise.all([holderReader(), createImageBitmap(file).then((bmp) => readText(bmp, { maxSide: 1600 }))]);
+      const r = read(lines);
+      if (r?.holder) {
+        update({ holder: r.holder.name, holder_code: r.holder.code, ...(r.mark ? { holder_mark: r.mark } : {}) });
+        setTyping(false);
+        toast(`Držitel: ${r.holder.name}.`);
+      } else if (r?.mark) {
+        update({ holder_mark: r.mark });
+        toast(`Značka ${r.mark} v seznamu držitelů není – napište název a vyberte držitele.`);
+      } else toast('Držitele se z fotky nepodařilo poznat – napište název a vyberte ze seznamu.');
+    } catch (err) {
+      toast(`Fotku se nepodařilo přečíst: ${err.message}`);
+    }
+    setBusy(false);
+  }
+  return html`<div class="row" style="margin:.6rem 0 .3rem">
+      <div class="field-title" style="flex:1;margin:0">Držitel vozu</div>
+      <${PhotoButton} class="btn small" onPhoto=${fromPhoto} disabled=${busy}>
+        <${Icon} name="camera" size=${18} /> ${busy ? 'Čtu…' : 'Přečíst'}</${PhotoButton}>
+    </div>
+    <input class="input" maxlength="100" autocomplete="off" placeholder="Např. ČD Cargo, STRABAG Rail…" value=${name}
+      onFocus=${() => loadHolders().catch(() => {})}
+      onInput=${(ev) => { update({ holder: ev.target.value, holder_code: null }); setTyping(true); }} />
+    ${shown.length > 0 && html`<div class="chips">${shown.map((h) => html`
+      <button type="button" class="chip" onClick=${() => pick(h)}>${h.name}</button>`)}</div>`}
+    ${notes.length > 0 && html`<div class="hint">${notes.map((x, i) => html`${i ? ' · ' : ''}${x}`)}</div>`}`;
 }
 
 // Převod hodnoty z nápisu na jednotku pole (t ↔ kg).
@@ -288,6 +344,7 @@ export function EntryView({ report, entryId, save }) {
               <span class="spacer"></span>
               <button class="linkbtn" onClick=${() => setEditNumber(e.number)}>Opravit</button>
             </div>`}
+        <${HolderField} e=${e} update=${update} />
       </div>
 
       ${Object.entries(SWITCHES).map(([kind, sw]) => html`<div class="card">

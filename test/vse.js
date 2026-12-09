@@ -8,6 +8,7 @@ import { loadOcr, readText, readLine, sortLines } from '../js/ocr.js';
 import { numberCandidates, indexWagons, formatNumber } from '../js/model.js';
 import { FIELD, extractField, extractHandT, extractLoadBrake, parseRevision, readRevisionYears } from '../js/fields.js';
 import { handBrakeFrame, hull } from '../js/frame.js';
+import { twoSure, LIVE_DET } from '../js/views/scanner.js';
 
 const DIR = '/test/img';
 const SAVE = `${DIR}/_vse`;
@@ -46,17 +47,20 @@ async function picture(path, size) {
   return { c, bmp };
 }
 
-// napodobený živý rámeček skeneru (jako cisla_wa.js): blok s číslem zabere ~80 % rámečku 1,53 : 1, výřez 760 px
-function frameCrop(bmp, [x0, y0, x1, y1]) {
-  let fw = Math.max((x1 - x0) / 0.8, ((y1 - y0) / 0.8) * 1.53);
-  let fh = fw / 1.53;
-  const fx = Math.max(0, Math.min(bmp.width - fw, (x0 + x1) / 2 - fw / 2));
-  const fy = Math.max(0, Math.min(bmp.height - fh, (y0 + y1) / 2 - fh / 2));
+// napodobený živý obraz skeneru bez rámečku (od verze 37, jako Závady vozů v246): viditelná část obrazu telefonu
+// na výšku 1056 × 1920, číslo velké jako dřív v rámečku (blok s číslem ~69 % šířky obrazu); co z fotky přesahuje,
+// chybí (menší výřez). Řádky se hledají v 1280 px, čtou z výřezu v plném rozlišení – jako skener (LIVE_DET).
+function phoneView(bmp, [x0, y0, x1, y1]) {
+  let fw = (x1 - x0) / 0.69;
+  let fh = (fw * 1920) / 1056;
+  const fx = Math.max(0, (x0 + x1) / 2 - fw / 2);
+  const fy = Math.max(0, (y0 + y1) / 2 - fh / 2);
   fw = Math.min(fw, bmp.width - fx);
   fh = Math.min(fh, bmp.height - fy);
+  const k = Math.min(1056 / fw, 1920 / fh);
   const c = document.createElement('canvas');
-  c.width = 760;
-  c.height = Math.round((fh * 760) / fw);
+  c.width = Math.round(fw * k);
+  c.height = Math.round(fh * k);
   c.getContext('2d').drawImage(bmp, fx, fy, fw, fh, 0, 0, c.width, c.height);
   return c;
 }
@@ -78,10 +82,11 @@ function photoVerdict(cands, label) {
   if (sure) return sure.number === label ? 'ok' : `ŠPATNĚ ${no(sure.number)}`;
   return offer(valid.slice(0, 3), label);
 }
-// živá kamera: jisté z prvních 3 platných (hlasování přes víc snímků se tu nenapodobuje)
+// živá kamera: jisté z prvních 3 platných (hlasování přes víc snímků se tu nenapodobuje); dvě různá jistá čísla
+// z různých řádků (soused v soupravě) skener samo nepřijme – jen nabídne (twoSure, od verze 37)
 function liveVerdict(cands, label) {
   const top = cands.filter((x) => x.valid).slice(0, 3);
-  const sure = top.find((x) => x.sure);
+  const sure = !twoSure(top) && top.find((x) => x.sure);
   if (sure) return sure.number === label ? 'ok' : `ŠPATNĚ ${no(sure.number)}`;
   return offer(top, label);
 }
@@ -147,16 +152,16 @@ export async function runAll({ fresh = false, synthetic = true, onProgress = () 
     }
   };
 
-  // ── čísla vozů: fotky čísel (Vyfotit + napodobený rámeček) ──
+  // ── čísla vozů: fotky čísel (Vyfotit + napodobený živý obraz bez rámečku) ──
   for (const dir of NUMBER_DIRS) {
     for (const s of numberSets[dir]) {
       let pic = null;
       const load = async () => (pic ??= await picture(`${DIR}/${dir}/${s.img}`));
       const photo = await read(dir, `${s.img}|fotka`, async () => readText((await load()).c, { maxSide: 1600 }));
-      const live = await read(dir, `${s.img}|ramecek`, async () => readText(frameCrop((await load()).bmp, s.box)));
+      const live = await read(dir, `${s.img}|obraz`, async () => readText(phoneView((await load()).bmp, s.box), { maxSide: LIVE_DET }));
       pic?.bmp.close();
       numberItems(`${dir}/${s.img} · Vyfotit`, 'Číslo · Vyfotit', photo, s.label, photoVerdict);
-      numberItems(`${dir}/${s.img} · rámeček`, 'Číslo · rámeček', live, s.label, liveVerdict);
+      numberItems(`${dir}/${s.img} · celý obraz`, 'Číslo · celý obraz', live, s.label, liveVerdict);
     }
     await flush();
   }

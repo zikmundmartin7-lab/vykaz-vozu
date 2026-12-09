@@ -52,6 +52,13 @@ Sestavení `htm/preact/standalone` (Preact 10 + htm 3 v jednom souboru), stejný
 
 Převod tabulky Evropské agentury pro železnice (ERA) „Assignment of EVN“, Appendix 6, Part 9 (`appendix_6_p9_en.xls`) skriptem `tools/era_rady.py` – zdroj: <https://www.era.europa.eu/domains/registers/evr_en>.
 
+### Držitelé vozů s kódem organizace – `data/drzitele.json`
+
+Kódy organizací (RICS / kód ERA, 4 znaky), názvy, zkratky, adresy a e-maily organizací s činností držitel vozidla (Vehicle Keeper) pro pole Držitel vozu a rozpoznání držitele skenerem (`js/holders.js`). Kopie souboru z aplikace Závady vozů (tam se obnovuje skriptem `tools/drzitele.py`).
+
+- Zdroj: Evropská agentura pro železnice (ERA), registr kódů organizací, <https://teleref.era.europa.eu/> (Download Organisation Codes), podmínky užití <https://teleref.era.europa.eu/termsOfUsage-OCR-v1.0.pdf>
+- Veřejná referenční data pro výměnu údajů v železniční dopravě.
+
 ## Texty licencí
 
 ### Preact (MIT)

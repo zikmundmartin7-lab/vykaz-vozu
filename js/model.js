@@ -311,8 +311,11 @@ export const WAGON_FIELDS = [
 // bw_max = „MAX … t“ u samočinného brzdění podle nákladu; load_auto = vůz má samočinný přestavovač.
 // Zajišťovací síla (čl. 562): hand_force_kn = jeden údaj „… kN“; novější nápis „Min … kN (Max … kN) n/N“ =
 // hand_force_min_kn, hand_force_max_kn, hand_n (náprav s ruční brzdou) a hand_N (všech náprav vozu).
+// Držitel vozu (verze 37, js/holders.js): holder = název, holder_code = kód ze seznamu držitelů (u ručně napsaného
+// názvu null), holder_mark = značka držitele přečtená na voze („CZ-ČDC“), i když v seznamu není.
+export const HOLDER_KEYS = ['holder', 'holder_code', 'holder_mark'];
 const STATIC_KEYS = [...WAGON_FIELDS.map(([k]) => k), 'blocks', 'revision', 'hand_brake', 'series',
-  'change_t', 'change2_t', 'bw_max', 'load_auto', 'hand_force_min_kn', 'hand_force_max_kn', 'hand_n', 'hand_N'];
+  'change_t', 'change2_t', 'bw_max', 'load_auto', 'hand_force_min_kn', 'hand_force_max_kn', 'hand_n', 'hand_N', ...HOLDER_KEYS];
 
 /**
  * Nový vůz ve výkazu: údaje z nápisů z paměti (wagon), polohy přestavovačů a stanice určení

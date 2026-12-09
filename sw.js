@@ -5,14 +5,14 @@
 // Sítě na přestavovače (models/brzdy.json, názvy s razítkem) mají zásobu BRAKE: novou verzi aplikace přečkají,
 // instalace nové verze stáhne ty, které brzdy.json uvádí, a smaže už neuvedené.
 
-const CACHE = 'vykaz-v36'; // zvýšit spolu s APP_VERSION v js/version.js
+const CACHE = 'vykaz-v37'; // zvýšit spolu s APP_VERSION v js/version.js
 const MODELS = 'vykaz-modely-v1';
 const BRAKE = 'vykaz-prestavovace';
 
 const SHELL = [
   './', 'index.html', 'manifest.webmanifest', 'css/app.css', 'js/version.js',
   'js/app.js', 'js/model.js', 'js/db.js', 'js/ui.js', 'js/ocr.js', 'js/ort.js', 'js/brake.js', 'js/xlsx.js',
-  'js/fields.js', 'js/light.js', 'js/series.js', 'js/frame.js', 'data/rady.json',
+  'js/fields.js', 'js/light.js', 'js/series.js', 'js/frame.js', 'js/holders.js', 'data/rady.json', 'data/drzitele.json',
   'js/views/home.js', 'js/views/report.js', 'js/views/entry.js', 'js/views/scanner.js',
   'js/views/output.js', 'js/views/data.js', 'js/views/trainer.js',
   'vendor/preact-htm.js', 'icons/icon.svg', 'icons/icon-192.png', 'icons/icon-512.png',

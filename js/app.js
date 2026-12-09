@@ -78,7 +78,7 @@ function App() {
   if (view === 'vystup') return html`<${OutputView} report=${report} save=${save} />`;
   if (view === 'skenovat') {
     const position = (n) => { const i = report.entries.findIndex((e) => e.number === n); return i < 0 ? null : i + 1; };
-    const onDone = async ({ number, blob }) => {
+    const onDone = async ({ number, blob, holder }) => {
       if (adding) return;
       adding = true;
       try {
@@ -86,6 +86,9 @@ function App() {
         if (existing) return go(`#/vykaz/${report.id}/vuz/${existing.id}`, true);
         const prev = report.entries.at(-1);
         const entry = applySeries(newEntry(number, await db.wagon(number), prev, report.to_station), await seriesInfo(number));
+        // držitel přečtený skenerem má přednost před pamětí vozu; samotná značka bez držitele ze seznamu jen jako nápověda
+        if (holder?.holder) Object.assign(entry, { holder: holder.holder.name, holder_code: holder.holder.code, holder_mark: holder.mark ?? entry.holder_mark });
+        else if (holder?.mark) entry.holder_mark = holder.mark;
         if (blob) {
           const s = { id: uid(), kind: 'cislo', label: number, blob, wagon: number, created_at: new Date().toISOString() };
           await db.addSample(s);
