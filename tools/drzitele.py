@@ -68,7 +68,10 @@ def main():
         city = ' '.join(filter(None, [clean(c.get('H')), clean(c.get('I'))]))
         address = ', '.join(filter(None, [clean(c.get('G')), city, clean(c.get('J'))]))
         email = clean(c.get('K'))
-        if not re.fullmatch(r'[^@\s]+@[^@\s]+\.[a-z]{2,}', email, re.I) or 'tobeprovided' in email.lower():
+        # vzor místo adresy („firstname.lastname@vr.fi“) a adresa na webový server („nvr@www.gysev.hu“) – v registru
+        # 10. 12. 2026 u tří zahraničních držitelů; v kartě vozu by byly k ničemu
+        if (not re.fullmatch(r'[^@\s]+@[^@\s]+\.[a-z]{2,}', email, re.I) or 'tobeprovided' in email.lower()
+                or re.search(r'firstname|lastname|@www\.', email, re.I)):
             email = ''
         # telefon jen s aspoň 6 číslicemi (ne „0“, „-“), mezery a znaky jak jsou v registru
         phone = clean(re.sub(r'[\u200b-\u200f\u2066-\u2069\ufeff]', '', c.get('L') or ''))   # neviditelné znaky směru textu

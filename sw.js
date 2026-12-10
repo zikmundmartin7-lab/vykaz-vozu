@@ -7,7 +7,7 @@
 // Registr značek držitelů (data/znacky.json) se na webu obnovuje sám jednou měsíčně (.github/workflows/znacky.yml),
 // bez nové verze aplikace: stáhne se s verzí jako ostatní soubory, ale bere se jako FRESH – z paměti a na pozadí novější.
 
-const CACHE = 'vykaz-v42'; // zvýšit spolu s APP_VERSION v js/version.js
+const CACHE = 'vykaz-v43'; // zvýšit spolu s APP_VERSION v js/version.js
 const MODELS = 'vykaz-modely-v1';
 const BRAKE = 'vykaz-prestavovace';
 
