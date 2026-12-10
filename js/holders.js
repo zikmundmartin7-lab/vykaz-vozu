@@ -1,19 +1,20 @@
 // Držitelé vozů s kódem organizace (RICS / kód ERA, 4 znaky) pro pole „Držitel vozu“ a protokol o poškození.
 // Seznam data/drzitele.json je z registru kódů organizací ERA (tools/drzitele.py, jen činnost Vehicle Keeper);
 // je v paměti telefonu se zbytkem aplikace (sw.js), takže doplňování funguje i bez signálu.
-// Převzato ze Závad vozů (js/holders.js, data/drzitele.json – obnovuje se tam, sem jen kopírovat). Výkaz vozů má
-// navíc rozpoznání držitele z přečteného textu (holderReader níže), které Závady nemají.
+// Převzato ze Závad vozů (js/holders.js, tools/drzitele.py). Seznam si Výkaz od verze 41 obnovuje sám
+// (tools/drzitele.py – navíc s telefonem, Závady ho zatím nemají). Výkaz vozů má navíc rozpoznání držitele
+// z přečteného textu (holderReader níže), které Závady nemají.
 
 let holders = null;
 
-/** Seznam [{ code, name, short, address, email }] (načte se jednou). */
+/** Seznam [{ code, name, short, address, email, phone }] (načte se jednou). */
 export function loadHolders() {
   holders ??= fetch(new URL('../data/drzitele.json', import.meta.url))
     .then((r) => {
       if (!r.ok) throw new Error(`HTTP ${r.status}`);
       return r.json();
     })
-    .then((d) => d.map(([code, name, short, address, email]) => ({ code, name, short, address, email, key: fold(`${name} ${short}`) })))
+    .then((d) => d.map(([code, name, short, address, email, phone = '']) => ({ code, name, short, address, email, phone, key: fold(`${name} ${short}`) })))
     .catch((e) => {
       holders = null;                        // příště zkusit znovu
       throw e;
