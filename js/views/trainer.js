@@ -3,6 +3,9 @@
 // Kamera čte text v celém záběru a navrhne hodnotu. Číslo vozu se čte jako ve skeneru (celá viditelná část obrazu)
 // a přečtené se ukáže s výřezem snímku k porovnání. Rámečky kolem přečtených nápisů se od verze 37 nekreslí (přání
 // uživatele 9. 12.), na nápis v obraze jde ale dál ťuknout.
+// S číslem vozu se ze stejných snímků čte i držitel vozu (značka u čísla „CZ-VDSP“ nebo název firmy, js/holders.js –
+// jako skener ve výkazu) a potvrdí se s ním v jednom kroku (verze 40, přání uživatele 10. 12.); jde do vzorku čísla
+// (extra, match_extra) a k vozu.
 // Vozmistr hodnotu potvrdí, opraví, nebo ťukne na správný nápis. Každé potvrzení uloží snímek, přečtený text
 // a označený nápis jako trénovací příklad; po posledním kroku se údaje uloží k vozu.
 
@@ -20,7 +23,9 @@ import { Icon, Seg, PhotoButton, WagonNumber, vibrate, toast } from '../ui.js';
 import { useCameraLight, LightButtons, BrightnessSlider, applyGain } from '../light.js';
 import { handBrakeFrame, hull } from '../frame.js';
 import { seriesInfo, axlesText } from '../series.js';
-import { DECAY, ACCEPT, MAYBE, MAX_MAYBE, LIVE_DET, visibleRegion, grab, shot, twoSure } from './scanner.js';
+import { DECAY, ACCEPT, MAYBE, MAX_MAYBE, LIVE_DET, visibleRegion, grab, shot, twoSure, holderVotes } from './scanner.js';
+import { HolderField } from './entry.js';
+import { holderReader, holderMarks } from '../holders.js';
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const MAX_SIDE = 1280;    // ukládaný snímek pro trénink
@@ -113,6 +118,12 @@ const ocrRecord = (f) => ({
   w: f.w, h: f.h,
   lines: f.lines.map((l) => ({ text: l.text, conf: Math.round(l.conf * 1000) / 1000, x: round(l.x), y: round(l.y), w: round(l.w), h: round(l.h) })),
 });
+
+// Držitel vozu jako u vozu (HOLDER_KEYS v js/model.js): název, kód ze seznamu držitelů ('' = jen z registru značek,
+// null = napsaný nebo nepřečtený) a značka z vozu. Z výsledku čtečky (holderReader) se převede keeperOf.
+const NO_KEEPER = { holder: '', holder_code: null, holder_mark: null };
+const keeperOf = (r) => (r ? { holder: r.holder?.name ?? '', holder_code: r.holder ? r.holder.code : null, holder_mark: r.mark ?? null } : NO_KEEPER);
+const keeperText = (k) => (k?.holder ? `${k.holder}${k.holder_mark ? ` (${k.holder_mark})` : ''}` : k?.holder_mark ?? '—');
 
 const ORDER_KEY = 'vykaz:trenink-poradi';
 
@@ -242,6 +253,13 @@ export function Trainer({ onClose }) {
   const numVotes = useRef(new Map());                // číslo → { sure, valid } (hlasování jako ve skeneru)
   const knownNums = useRef(null);                    // indexWagons(paměť vozů): doplní nepřečtený začátek čísla
   const [reading, setReading] = useState('');        // čísla, která síť v kroku čísla vozu právě čte
+  // držitel vozu se čte s číslem ze stejných snímků a potvrzuje se s ním (values.drzitel)
+  const [keeper, setKeeper] = useState(NO_KEEPER);
+  const [keeperEdit, setKeeperEdit] = useState(false);
+  const keeperTouched = useRef(false);                // vybraný nebo napsaný vozmistrem – čtení ho nepřepíše
+  const keeperRead = useRef(null);                    // co přečetla čtečka (do vzorku jako odhad)
+  const keeperVotes = useRef(holderVotes());          // hlasování přes snímky jako ve skeneru
+  const readKeeper = useRef(null);                    // holderReader()
   const light = useCameraLight();
   const vote = useRef({ main: votes(), t: votes(), color: votes() });
   const catchVote = useRef({});
@@ -311,6 +329,11 @@ export function Trainer({ onClose }) {
     c.height = frame.h;
     c.getContext('2d').drawImage(frame.canvas, 0, 0);
   }, [frozen, frame]);
+
+  // čtečka držitele (seznam držitelů a registr značek) – jednou při otevření, jako ve skeneru
+  useEffect(() => {
+    holderReader().then((r) => { readKeeper.current = r; }, () => {});
+  }, []);
 
   // paměť vozů pro doplnění nepřečteného začátku čísla (přetřené „83“) – jednou při otevření, jako ve skeneru
   useEffect(() => {
@@ -417,7 +440,11 @@ export function Trainer({ onClose }) {
     setCand(top ? { value: top.number, lines: top.lines, sure: top.sure, stable: single } : null);
     // napsané nebo opravené číslo se nepřepíše – čísla z fotky se pak jen nabídnou
     const keep = live.current.touched;
-    const item = (c, number = c.number) => ({ number, filled: c?.filled, lines: c?.lines ?? [], shot: shot(fr.canvas, fr.lines, c?.lines), frame: fr });
+    // držitel ze stejných snímků: z fotky jen z ní, z kamery nejčastější přes snímky
+    const kv = single ? holderVotes() : keeperVotes.current;
+    kv.add(readKeeper.current?.(lines));
+    const kp = kv.best();
+    const item = (c, number = c.number) => ({ number, filled: c?.filled, lines: c?.lines ?? [], shot: shot(fr.canvas, fr.lines, c?.lines), frame: fr, keeper: kp });
     if (single) {
       const sure = cands.find((c) => c.sure);
       if (sure && !keep) return showNumber(item(sure), false);
@@ -463,6 +490,11 @@ export function Trainer({ onClose }) {
     setCand({ value: m.number, lines: m.lines, sure: true, stable: true });
     setTapped(null);
     if (touchedNow) setTouched(true);
+    if (!keeperTouched.current) {
+      keeperRead.current = m.keeper ?? null;
+      setKeeper(keeperOf(m.keeper));
+      setKeeperEdit(false);
+    }
   }
 
   // Znovu: zpět k živé kameře, číslo se čte znovu
@@ -475,6 +507,8 @@ export function Trainer({ onClose }) {
     setInput('');
     setCand(null);
     numVotes.current.clear();
+    keeperVotes.current.clear();
+    if (!keeperTouched.current) { keeperRead.current = null; setKeeper(NO_KEEPER); }
   }
 
   // Opravit: číslo zůstane v poli k úpravě, snímek se zastaví (ťuknutím na nápis jde vzít jiný řádek)
@@ -541,6 +575,11 @@ export function Trainer({ onClose }) {
       // potvrzený počet, který jen převzal údaj z řady, se dál řídí číslem (oprava čísla → nová řada)
       setAxles(vals.axles ?? null);
       setAxlesTouched(vals.axles != null && !(info?.axles?.sure && String(info.axles.value) === vals.axles));
+      keeperVotes.current.clear();
+      keeperRead.current = null;
+      keeperTouched.current = vals.drzitel != null;
+      setKeeper(vals.drzitel ?? NO_KEEPER);
+      setKeeperEdit(false);
     }
     if (f?.type === 'weight') setChoice(vals.hand_brake ?? null);
     if (f?.type === 'revision') {
@@ -695,6 +734,9 @@ export function Trainer({ onClose }) {
     }
     // U voleb (přestavovače, špalíky) se uloží snímek z okamžiku potvrzení – přesně to, co je na
     // displeji. Poslední přečtený snímek může být kvůli čtení textu až sekundu starý a ukazovat jiné místo.
+    // držitel potvrzený s číslem (prázdný = žádný); u vzorku čísla v extra, řádky se značkou v match_extra
+    const kp = field.type === 'number' && (keeper.holder.trim() || keeper.holder_mark)
+      ? { ...keeper, holder: keeper.holder.trim() } : null;
     let shot = frame;
     const video = videoRef.current;
     if (field.type === 'switch' && !frozen && camera === 'live' && video?.readyState >= 2) {
@@ -712,15 +754,16 @@ export function Trainer({ onClose }) {
         wagon: field.key === 'cislo' ? value : values.cislo ?? '',
         created_at: new Date().toISOString(),
         source: 'trenink',
-        predicted: pred ? { label: pred.label, prob: pred.prob } : cand ? { label: cand.value } : null,
+        predicted: pred ? { label: pred.label, prob: pred.prob } : cand ? { label: cand.value, ...keeperGuess() } : null,
         ocr: shot.lines.length ? ocrRecord(small) : null,
         match: tapped !== null ? [tapped] : shot === frame ? matchedLines(value) : [],
+        ...(kp ? { extra: kp, match_extra: { holder_mark: markLines(shot.lines, kp.holder_mark) } } : {}),
       });
-      announce(blob, `${field.title}: ${displayValue(field, value)}${field.type === 'number' ? ` · ${axlesText(Number(axles))}` : ''}`);
+      announce(blob, `${field.title}: ${displayValue(field, value)}${field.type === 'number' ? ` · ${axlesText(Number(axles))}${kp ? ` · ${kp.holder_mark ?? kp.holder}` : ''}` : ''}`);
     }
     if (field.type === 'number') await numberSamples(value);
     vibrate(50);
-    const next = { ...values, [field.key]: value, ...(field.type === 'number' ? { axles } : {}) };
+    const next = { ...values, [field.key]: value, ...(field.type === 'number' ? { axles, drzitel: kp } : {}) };
     setValues(next);
     goTo(nextKey(next), next);
   }
@@ -882,6 +925,10 @@ export function Trainer({ onClose }) {
       if (f.wagonKey && values[f.key] != null) w[f.wagonKey] = f.type === 'qty' || f.type === 'weight' || f.numeric ? Number(values[f.key]) : values[f.key];
     }
     if (values.hand_brake) w.hand_brake = values.hand_brake;
+    // držitel: přečtený nebo vybraný s číslem; jen značka bez držitele nepřepíše držitele z paměti
+    const k = values.drzitel;
+    if (k?.holder) Object.assign(w, { holder: k.holder, holder_code: k.holder_code, holder_mark: k.holder_mark ?? w.holder_mark ?? null });
+    else if (k?.holder_mark) w.holder_mark = k.holder_mark;
     if (values.hand_kn) Object.assign(w, forceToWagon(parseForce(values.hand_kn), w));
     if (values.naklad || values.lb) Object.assign(w, loadBrakeToWagon(values.lb, values.naklad, w));
     if (info?.series) w.series = info.series;
@@ -1033,6 +1080,34 @@ export function Trainer({ onClose }) {
       </div>`;
   }
 
+  // Držitel v kroku čísla: přečtený ze stejných snímků jako číslo, potvrdí se s ním. Jiného (nebo k nepřečtené
+  // značce) vozmistr vybere ze seznamu držitelů jako v kartě vozu; výběr ke značce si telefon zapamatuje (learnMark).
+  function keeperRow() {
+    if (keeper.holder && !keeperEdit) {
+      return html`<div class="keeper-row"><span>Držitel: <b>${keeper.holder}</b>${keeper.holder_mark ? ` (značka ${keeper.holder_mark})` : ''}</span>
+        <button class="btn small" onClick=${() => setKeeperEdit(true)}>Změnit</button></div>`;
+    }
+    const update = (p) => {
+      keeperTouched.current = true;
+      setKeeper((k) => ({ ...k, ...p }));
+      if (p.holder_code) setKeeperEdit(false);   // vybraný ze seznamu
+    };
+    return html`<${HolderField} e=${keeper} update=${update} photo=${false} />
+      ${!keeper.holder && !keeper.holder_mark && html`<div class="hint">Značka držitele u čísla (např. CZ-VDSP) se nepřečetla –
+        namiřte i na ni, nebo napište držitele. Bez něj jde číslo potvrdit taky.</div>`}`;
+  }
+
+  // Co čtečka držitele navrhla (do vzorku jako odhad, ať jde porovnat s potvrzeným).
+  function keeperGuess() {
+    const r = keeperRead.current;
+    return field.type === 'number' && r ? { holder_mark: r.mark ?? null, holder: r.holder?.name ?? null } : {};
+  }
+
+  // Řádky snímku se značkou držitele (pro vzorek: který nápis je značka).
+  function markLines(lines, mark) {
+    return mark ? lines.flatMap((l, i) => (holderMarks([l]).some((m) => m.mark === mark) ? [i] : [])) : [];
+  }
+
   // Přečtené číslo vozu jako ve skeneru: nahoře výřez snímku, pod ním číslo; s ním se potvrdí i nápravy.
   function numberFound() {
     return html`<div class="compare">
@@ -1043,6 +1118,7 @@ export function Trainer({ onClose }) {
       ${found.filled && html`<div class="hint" style="text-align:center"><b>Začátek čísla se na voze nepřečetl</b> – doplněný podle ${found.filled === 'vuz'
         ? 'vozu se stejným koncem čísla, který aplikace zná' : 'vozů stejné řady, které aplikace zná'}. Porovnejte ho s vozem.</div>`}
       ${axlesRow()}
+      ${keeperRow()}
       <div class="row" style="margin-top:.6rem">
         <button class="btn" onClick=${rescan}>Znovu</button>
         <button class="btn" onClick=${editNumber}>Opravit</button>
@@ -1092,8 +1168,10 @@ export function Trainer({ onClose }) {
         ? html`<h2 style="margin-bottom:.5rem">Vůz hotový</h2>
             <ul class="summary">
               ${info && html`<li><span>Řada (podle čísla)</span><b>${info.series}</b></li>`}
-              ${order.flatMap((k) => [FIELD[k], ...FIELDS.filter((f) => f.derived === k)])
-                .map((f) => html`<li><span>${f.title}</span><b>${summaryValue(f)}</b></li>`)}
+              ${order.flatMap((k) => [
+                ...[FIELD[k], ...FIELDS.filter((f) => f.derived === k)].map((f) => html`<li><span>${f.title}</span><b>${summaryValue(f)}</b></li>`),
+                k === 'cislo' && html`<li><span>Držitel vozu</span><b>${keeperText(values.drzitel)}</b></li>`,
+              ])}
             </ul>
             <div class="row" style="margin-top:.6rem">
               <button class="btn" style="flex:1" onClick=${() => goTo(order.at(-1))}>Zpět</button>
@@ -1122,7 +1200,8 @@ export function Trainer({ onClose }) {
                   ${cand ? html`Aplikace čte: <b>${displayValue(field, cand.value)}</b>${cand.buffers ? ' mezi symboly nárazníků' : field.key === 'length' ? ' (symboly nárazníků nevidím)' : ''}${cand.stable ? '' : ' (ověřuji…)'}` : 'Nic nenalezeno – přibližte se, nebo ťukněte na správný nápis v obraze.'}
                   ${knownValue && html` · v paměti: ${knownValue}`}
                 </div>
-                ${field.type === 'number' && axlesRow()}`}
+                ${field.type === 'number' && axlesRow()}
+                ${field.type === 'number' && frozen && keeperRow()}`}
           <div class="row" style="margin-top:.6rem">
             ${field.optional && html`<button class="btn" onClick=${skip}>Na voze není</button>`}
             <${PhotoButton} class="btn" onPhoto=${fromPhoto} disabled=${busy}><${Icon} name="camera" /> ${busy ? 'Čtu…' : 'Fotka'}</${PhotoButton}>

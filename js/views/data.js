@@ -41,6 +41,10 @@ function labelText(s) {
     const t = s.extra?.hand_t ? displayValue(HAND_T, s.extra.hand_t) : s.extra?.hand_brake === 'nema' ? 'bez RB' : '';
     return [displayValue(FIELD.tare, s.label) || s.label, t].filter(Boolean).join(' · ');
   }
+  // číslo vozu se značkou držitele, které se s ním v tréninku potvrdila (verze 40)
+  if (s.kind === 'cislo' && (s.extra?.holder_mark || s.extra?.holder)) {
+    return [displayValue(FIELD.cislo, s.label) || s.label, s.extra.holder_mark || s.extra.holder].join(' · ');
+  }
   if (FIELD[s.kind]) return displayValue(FIELD[s.kind], s.label) || s.label;
   return s.label || '—';
 }

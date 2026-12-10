@@ -74,8 +74,9 @@ function loadHint(e) {
 // Držitel vozu (verze 37): při psaní názvu se nabídnou držitelé ze seznamu (data/drzitele.json, převzatý ze Závad
 // vozů, jako pole Držitel vozu u nové závady), výběr uloží i kód; přepsaný název kód smaže. Fotka (nápis s názvem
 // firmy nebo značka u čísla) se jen přečte, neukládá se. Držitele vybraného ke značce z vozu, kterou seznam nezná
-// („D-GATXD“), si telefon zapamatuje a skener ho příště pozná sám.
-function HolderField({ e, update }) {
+// („D-GATXD“), si telefon zapamatuje a skener ho příště pozná sám. Stejné pole má Trénink v kroku čísla vozu (verze 40,
+// photo = false: držitel se tam čte z kamery spolu s číslem).
+export function HolderField({ e, update, photo = true }) {
   const [typing, setTyping] = useState(false);
   const [matches, setMatches] = useState([]);
   const [busy, setBusy] = useState(false);
@@ -116,8 +117,8 @@ function HolderField({ e, update }) {
   }
   return html`<div class="row" style="margin:.6rem 0 .3rem">
       <div class="field-title" style="flex:1;margin:0">Držitel vozu</div>
-      <${PhotoButton} class="btn small" onPhoto=${fromPhoto} disabled=${busy}>
-        <${Icon} name="camera" size=${18} /> ${busy ? 'Čtu…' : 'Přečíst'}</${PhotoButton}>
+      ${photo && html`<${PhotoButton} class="btn small" onPhoto=${fromPhoto} disabled=${busy}>
+        <${Icon} name="camera" size=${18} /> ${busy ? 'Čtu…' : 'Přečíst'}</${PhotoButton}>`}
     </div>
     <input class="input" maxlength="100" autocomplete="off" placeholder="Např. ČD Cargo, STRABAG Rail…" value=${name}
       onFocus=${() => loadHolders().catch(() => {})}
