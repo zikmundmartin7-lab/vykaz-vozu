@@ -11,10 +11,15 @@ nestačí (9. 12. 2026: METRANS Rail s.r.o. ≠ METRANS, a.s., PKP CARGO SERVICE
 Seznam Závad zná u firmy jen zkratku z registru organizací – ta se se značkou na voze shoduje jen někdy
 (ověřeno 9. 12. 2026: ze 952 shod zkratka = značka asi 126 jiná firma, např. MTR = METRANS Rail, ne MTR Nordic).
 
+Obnova běží sama jednou měsíčně na GitHubu (.github/workflows/znacky.yml): změněný soubor commitne a zveřejní,
+telefony si ho vezmou bez nové verze aplikace (sw.js, FRESH). Ručně jen ke kontrole nebo když obnova selže.
+
 Použití (na Macu, stačí standardní knihovna; stahuje se přes curl kvůli TLS starého Pythonu):
   python3 tools/znacky.py                 stáhne nejnovější registr a přepíše data/znacky.json
   python3 tools/znacky.py soubor.xlsx     vezme už stažený soubor
   python3 tools/znacky.py ... --kontrola soubor.csv   navíc vypíše všechna přiřazení ke kontrole
+  python3 tools/znacky.py ... --zmeny soubor.txt      popis změn proti dosavadnímu souboru (zpráva commitu)
+  python3 tools/znacky.py ... --vynutit   přepsat i starším seznamem nebo registrem o víc než 10 % menším
 
 Výstup: { zdroj, vydani, znacky: [[značka, název držitele z registru, stát držitele, kód ze seznamu Závad nebo „“]] }
 – jen značky „in use“. Značka latinkou (ČDC → CDC, jak ji hledá js/holders.js); národní podoba, která se od ní liší
@@ -61,13 +66,49 @@ def squash(s):
 
 
 def latest():
-    page = subprocess.run(['curl', '-sL', '-m', '60', '-A', 'Mozilla/5.0', PAGE], capture_output=True, check=True).stdout.decode('utf-8', 'replace')
+    """(název souboru, obsah, datum vydání ze stránky „201th list of VKMs (Updated 01.12.2026)“ nebo '')."""
+    page = subprocess.run(['curl', '-sfL', '-m', '60', '-A', 'Mozilla/5.0', PAGE], capture_output=True, check=True).stdout.decode('utf-8', 'replace')
     links = set(re.findall(r'href="(https://www\.era\.europa\.eu/[^"]*iu-vkm-publiclist-(\d+)([a-z]?)\.xlsx)[^"]*"', page))
     if not links:
         raise SystemExit('Na stránce registru není odkaz na iu-vkm-publiclist-NNN.xlsx')
-    url = max(links, key=lambda x: (int(x[1]), x[2]))[0]
+    url, num, _ = max(links, key=lambda x: (int(x[1]), x[2]))
+    # datum v tabulce samé nebývá aktuální (201. seznam má v záhlaví „200/2026, 09.11.2026“), stránka ho uvádí u odkazu
+    dates = [d for n, d in re.findall(r'(\d+)(?:st|nd|rd|th) list of VKMs[^(<]*\(Updated (\d\d\.\d\d\.\d{4})\)', page) if n == num]
     print(f'stahuji {url}')
-    return url.rsplit('/', 1)[-1], subprocess.run(['curl', '-sL', '-m', '180', '-A', 'Mozilla/5.0', url], capture_output=True, check=True).stdout
+    data = subprocess.run(['curl', '-sfL', '-m', '180', '-A', 'Mozilla/5.0', url], capture_output=True, check=True).stdout
+    return url.rsplit('/', 1)[-1], data, max(dates, key=lambda d: d.split('.')[::-1]) if dates else ''
+
+
+def number(file):
+    m = re.search(r'(\d+)[a-z]?\.xlsx', file or '')   # iu-vkm-publiclist-201.xlsx → 201
+    return int(m.group(1)) if m else None
+
+
+def changes(old, new):
+    """Rozdíl proti dosavadnímu data/znacky.json: (přibylé, ubylé, změněné) jako řádky textu, české a slovenské nahoře."""
+    a = {x[0]: x[1:] for x in old.get('znacky', [])}
+    b = {x[0]: x[1:] for x in new['znacky']}
+    order = lambda k, v: (v[1] not in ('CZ', 'SK'), v[1], k)
+    show = lambda k, v: f'{k} ({v[1]}) {v[0]}' + (f' [kód {v[2]}]' if v[2] else '')
+    added = [f'+ {show(k, b[k])}' for k in sorted(set(b) - set(a), key=lambda k: order(k, b[k]))]
+    removed = [f'- {show(k, a[k])}' for k in sorted(set(a) - set(b), key=lambda k: order(k, a[k]))]
+    changed = [f'~ {show(k, a[k])} → {show(k, b[k])}' for k in sorted(set(a) & set(b), key=lambda k: order(k, b[k])) if a[k] != b[k]]
+    return added, removed, changed
+
+
+def message(old, doc):
+    """Popis změny – zpráva commitu měsíční obnovy (.github/workflows/znacky.yml)."""
+    added, removed, changed = changes(old, doc)
+    what = (', '.join(t for t in (added and f'nové značky: {len(added)}', removed and f'zrušené: {len(removed)}',
+                                  changed and f'jiný držitel nebo kód: {len(changed)}') if t)
+            or 'značky beze změny (jen údaj o vydání)')
+    lines = [f'Registr značek držitelů: {doc["vydani"]} – {what}; obnoveno automaticky', '',
+             f'Zdroj: {doc["zdroj"]}. Dřív: {old.get("vydani") or "?"}, {len(old.get("znacky", []))} značek, '
+             f'teď {len(doc["znacky"])}. Telefony si nový registr vezmou samy při příštím použití s internetem.']
+    rest = added + removed + changed
+    if rest:
+        lines += [''] + rest[:80] + ([f'… a dalších {len(rest) - 80}'] if len(rest) > 80 else [])
+    return '\n'.join(lines) + '\n'
 
 
 def rows(data):
@@ -102,11 +143,17 @@ def link(name, country, holders):
 
 
 def main():
-    args = [a for a in sys.argv[1:] if a != '--kontrola']
-    check = sys.argv[sys.argv.index('--kontrola') + 1] if '--kontrola' in sys.argv else None
-    if check:
-        args.remove(check)
-    file, data = (Path(args[0]).name, Path(args[0]).read_bytes()) if args else latest()
+    args, opts = [], {}
+    argv = iter(sys.argv[1:])
+    for a in argv:
+        if a in ('--kontrola', '--zmeny'):
+            opts[a] = next(argv)
+        elif a == '--vynutit':
+            opts[a] = True
+        else:
+            args.append(a)
+    check, note, force = opts.get('--kontrola'), opts.get('--zmeny'), opts.get('--vynutit')
+    file, data, updated = (Path(args[0]).name, Path(args[0]).read_bytes(), '') if args else latest()
     it = list(rows(data))
     issue = re.search(r'(\d+/\d{4}).*?(\d{2}\.\d{2}\.\d{4})', it[0].get('A', ''))
     hdr = next((i for i, r in enumerate(it) if r.get('B') == 'VKM National' and r.get('C') == 'VKM Latin'), None)
@@ -131,8 +178,25 @@ def main():
             seen.add(k)
             out.append([k, name, country, h[0] if h else ''])
             report.append([k, r.get('B') or '', name, country, h[0] if h else '', h[1] if h else ''])
-    doc = {'zdroj': f'ERA/OTIF Vehicle Keeper Marking Register, {PAGE} ({file})',
-           'vydani': f'{issue.group(1)}, {issue.group(2)}' if issue else '', 'znacky': out}
+    n = number(file)
+    if not updated and issue and n == int(issue.group(1).split('/')[0]):
+        updated = issue.group(2)
+    vydani = (f'{n}. seznam ERA' + (f', {updated}' if updated else '')) if n else (f'{issue.group(1)}, {issue.group(2)}' if issue else '')
+    doc = {'zdroj': f'ERA/OTIF Vehicle Keeper Marking Register, {PAGE} ({file})', 'vydani': vydani, 'znacky': out}
+
+    # Pojistky – obnova běží jednou měsíčně sama (.github/workflows/znacky.yml) a zveřejní, co tu vznikne:
+    # starší seznam, než jaký už je uložený, ani registr výrazně menší (změněný formát, useknutý soubor) nepřepíše data.
+    old = json.loads(OUT.read_text(encoding='utf-8')) if OUT.exists() else {}
+    before = number(old.get('zdroj'))
+    if not force and before and n and n < before:
+        raise SystemExit(f'Stažený {n}. seznam je starší než uložený {before}. – data/znacky.json nepřepsáno (--vynutit)')
+    if not force and (len(out) < 1000 or len(out) < 0.9 * len(old.get('znacky', []))):
+        raise SystemExit(f'Registr má jen {len(out)} značek (uloženo {len(old.get("znacky", []))}) – data/znacky.json '
+                         'nepřepsáno; zkontrolovat ručně (--vynutit)')
+    if note:
+        Path(note).write_text(message(old, doc) if doc != old else 'beze změny\n', encoding='utf-8')
+    if doc != old:
+        print(message(old, doc).splitlines()[0])
     OUT.write_text(json.dumps(doc, ensure_ascii=False, separators=(',', ':')) + '\n', encoding='utf-8')
     linked = sum(1 for x in out if x[3])
     print(f'{OUT.relative_to(ROOT)}: {len(out)} značek (vydání {doc["vydani"]}), s kódem ze seznamu držitelů {linked}, '

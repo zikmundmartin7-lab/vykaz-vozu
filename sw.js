@@ -4,8 +4,10 @@
 // aplikace nestahovalo znovu 25 MB. Při změně čtecích sítí zvýšit MODELS.
 // Sítě na přestavovače (models/brzdy.json, názvy s razítkem) mají zásobu BRAKE: novou verzi aplikace přečkají,
 // instalace nové verze stáhne ty, které brzdy.json uvádí, a smaže už neuvedené.
+// Registr značek držitelů (data/znacky.json) se na webu obnovuje sám jednou měsíčně (.github/workflows/znacky.yml),
+// bez nové verze aplikace: stáhne se s verzí jako ostatní soubory, ale bere se jako FRESH – z paměti a na pozadí novější.
 
-const CACHE = 'vykaz-v38'; // zvýšit spolu s APP_VERSION v js/version.js
+const CACHE = 'vykaz-v39'; // zvýšit spolu s APP_VERSION v js/version.js
 const MODELS = 'vykaz-modely-v1';
 const BRAKE = 'vykaz-prestavovace';
 
@@ -21,7 +23,9 @@ const BIG = ['vendor/ort/ort.wasm.min.mjs', 'vendor/ort/ort-wasm-simd-threaded.m
   'vendor/ort/ort-wasm-simd-threaded.wasm', 'models/det.onnx', 'models/rec_latin.onnx', 'models/rec_latin_dict.txt'];
 
 // Soubor aplikace podle cesty → klíč v paměti; parametr v adrese se nebere v úvahu (razítko ?r=… z index.html)
-const SHELL_KEYS = new Map(SHELL.map((u) => { const x = new URL(u, location.href); return [x.pathname, x.href]; }));
+// Soubory, které se mění i mezi verzemi aplikace: v SHELL kvůli práci bez signálu, ale ne „vlastní“ verze
+const FRESH = ['data/znacky.json'];
+const SHELL_KEYS = new Map(SHELL.filter((u) => !FRESH.includes(u)).map((u) => { const x = new URL(u, location.href); return [x.pathname, x.href]; }));
 const isBig = (url) => (url.pathname.includes('/models/') && !url.pathname.endsWith('brzdy.json'))
   || url.pathname.includes('/vendor/ort/');
 const BIG_PATHS = new Set(BIG.map((p) => new URL(p, location.href).pathname));
@@ -103,8 +107,8 @@ self.addEventListener('fetch', (e) => {
   }
 
   // Soubory aplikace jen z paměti telefonu (rychlé spuštění): patří k této verzi a mění se jen s novou verzí
-  // (install výše), na pozadí se nepřepisují. Ostatní (např. models/brzdy.json se seznamem natrénovaných sítí)
-  // z paměti a na pozadí se ověří novější; co v paměti není, stáhne se ze sítě.
+  // (install výše), na pozadí se nepřepisují. Ostatní (např. models/brzdy.json se seznamem natrénovaných sítí,
+  // FRESH – registr značek) z paměti a na pozadí se ověří novější; co v paměti není, stáhne se ze sítě.
   e.respondWith((async () => {
     const cache = await caches.open(CACHE);
     const own = SHELL_KEYS.has(url.pathname) && await cache.match(SHELL_KEYS.get(url.pathname));
