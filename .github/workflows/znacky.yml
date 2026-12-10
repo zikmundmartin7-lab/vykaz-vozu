@@ -12,8 +12,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: write   # commit data/znacky.json
-  pages: write      # požádat o sestavení GitHub Pages
+  contents: write   # commit data/znacky.json (push sám spustí sestavení GitHub Pages – ověřeno 10. 12. 2026)
 
 concurrency: registr-znacek
 
@@ -28,8 +27,6 @@ jobs:
         run: python3 tools/znacky.py --zmeny "$RUNNER_TEMP/zmeny.txt"
 
       - name: Zveřejnit, když se změnil
-        env:
-          GH_TOKEN: ${{ github.token }}
         run: |
           if git diff --quiet -- data/znacky.json; then
             echo "Registr značek beze změny." | tee -a "$GITHUB_STEP_SUMMARY"
@@ -42,5 +39,3 @@ jobs:
           git commit -q -F "$RUNNER_TEMP/zmeny.txt"
           git pull -q --rebase origin main
           git push -q origin HEAD:main
-          # commit z GITHUB_TOKEN sestavení stránek nemusí spustit – požádat o ně výslovně
-          gh api -X POST "repos/$GITHUB_REPOSITORY/pages/builds" --jq .status || echo "Sestavení Pages se nepodařilo vyžádat"
