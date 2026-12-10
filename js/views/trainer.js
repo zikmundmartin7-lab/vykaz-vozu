@@ -1092,7 +1092,7 @@ export function Trainer({ onClose }) {
       setKeeper((k) => ({ ...k, ...p }));
       if (p.holder_code) setKeeperEdit(false);   // vybraný ze seznamu
     };
-    return html`<${HolderField} e=${keeper} update=${update} photo=${false} />
+    return html`<${HolderField} e=${keeper} update=${update} photo=${false} contact=${false} />
       ${!keeper.holder && !keeper.holder_mark && html`<div class="hint">Značka držitele u čísla (např. CZ-VDSP) se nepřečetla –
         namiřte i na ni, nebo napište držitele. Bez něj jde číslo potvrdit taky.</div>`}`;
   }

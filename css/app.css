@@ -198,6 +198,9 @@ button.chip { cursor: pointer; font-size: .95rem; padding: .35rem .7rem; }
 .scanner .holder-note { text-align: center; margin: 0 0 .5rem; }
 .keeper-row { display: flex; align-items: center; gap: .5rem; margin-top: .5rem; font-size: .95rem; }
 .keeper-row span { flex: 1; }
+.holder-contact { margin-top: .45rem; padding: .45rem .6rem; border-left: 3px solid var(--border); font-size: .9rem; line-height: 1.45; }
+.holder-contact a { word-break: break-all; }
+.holder-contact .small { margin-top: .15rem; }
 .scanner .panel {
   background: #fff; color: var(--text); border-radius: 18px 18px 0 0;
   padding: 16px 16px max(16px, env(safe-area-inset-bottom));

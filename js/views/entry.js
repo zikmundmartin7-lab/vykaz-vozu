@@ -7,7 +7,7 @@ import {
   SWITCHES, BRAKE_WEIGHTS, BRAKE_WEIGHTS_HALF, BLOCKS, WAGON_FIELDS, optionLabel, bwFor, wantedLoad, entryMassKg, trackClass, wagonWarnings,
   ridFromLines, wagonFromEntry, renumberEntry, formatNumber, fmt, num, uid, toJpeg, isCompleteNumber, handForceInfo, HOLDER_KEYS,
 } from '../model.js';
-import { holderReader, learnMark, loadHolders, searchHolders } from '../holders.js';
+import { holderByCode, holderReader, learnMark, loadHolders, searchHolders } from '../holders.js';
 import { db } from '../db.js';
 import { seriesInfo } from '../series.js';
 import { readText } from '../ocr.js';
@@ -75,12 +75,20 @@ function loadHint(e) {
 // vozů, jako pole Držitel vozu u nové závady), výběr uloží i kód; přepsaný název kód smaže. Fotka (nápis s názvem
 // firmy nebo značka u čísla) se jen přečte, neukládá se. Držitele vybraného ke značce z vozu, kterou seznam nezná
 // („D-GATXD“), si telefon zapamatuje a skener ho příště pozná sám. Stejné pole má Trénink v kroku čísla vozu (verze 40,
-// photo = false: držitel se tam čte z kamery spolu s číslem).
-export function HolderField({ e, update, photo = true }) {
+// photo = false: držitel se tam čte z kamery spolu s číslem). Pod polem kontakt držitele ze seznamu (verze 42, contact).
+export function HolderField({ e, update, photo = true, contact = true }) {
   const [typing, setTyping] = useState(false);
   const [matches, setMatches] = useState([]);
   const [busy, setBusy] = useState(false);
   const name = e.holder ?? '';
+  // kontakt jen u držitele ze seznamu (s kódem); držitel jen z registru značek nebo napsaný kontakt nemá
+  const [card, setCard] = useState(null);
+  useEffect(() => {
+    let live = true;
+    if (!contact || !e.holder_code) { setCard(null); return undefined; }
+    holderByCode(e.holder_code).then((h) => { if (live) setCard(h); }, () => {});
+    return () => { live = false; };
+  }, [e.holder_code, contact]);
   useEffect(() => {
     let live = true;
     if (!typing) { setMatches([]); return undefined; }
@@ -125,7 +133,24 @@ export function HolderField({ e, update, photo = true }) {
       onInput=${(ev) => { update({ holder: ev.target.value, holder_code: null }); setTyping(true); }} />
     ${shown.length > 0 && html`<div class="chips">${shown.map((h) => html`
       <button type="button" class="chip" onClick=${() => pick(h)}>${h.name}</button>`)}</div>`}
-    ${notes.length > 0 && html`<div class="hint">${notes.map((x, i) => html`${i ? ' · ' : ''}${x}`)}</div>`}`;
+    ${notes.length > 0 && html`<div class="hint">${notes.map((x, i) => html`${i ? ' · ' : ''}${x}`)}</div>`}
+    ${card && !shown.length && html`<${HolderContact} h=${card} />`}`;
+}
+
+// Kontakt držitele ze seznamu (registr kódů organizací ERA): adresa, telefon (ťuknutím volat) a e-mail (napsat).
+// Víc čísel v jednom údaji („+49… / +49…“, „… oder …“) jde volat každé zvlášť.
+function HolderContact({ h }) {
+  const phones = (h.phone ?? '').split(/\s*[,;]\s*|\s+\/\s+|\s+(?:oder|or|nebo)\s+/).filter(Boolean);
+  const tel = (p) => `tel:${p.replace(/\(0\)/g, '').replace(/[^\d+]/g, '').replace(/^\++/, '+')}`;
+  if (!h.address && !phones.length && !h.email) return null;
+  return html`<div class="holder-contact">
+      ${h.address && html`<div>${h.address}</div>`}
+      ${(phones.length > 0 || h.email) && html`<div>
+        ${phones.map((p, i) => html`${i ? ', ' : ''}<a href=${tel(p)}>${p}</a>`)}
+        ${phones.length > 0 && h.email && ' · '}
+        ${h.email && html`<a href=${`mailto:${h.email}`}>${h.email}</a>`}</div>`}
+      <div class="small muted">Kontakt ze seznamu držitelů (registr organizací ERA, kód ${h.code})</div>
+    </div>`;
 }
 
 // Převod hodnoty z nápisu na jednotku pole (t ↔ kg).
