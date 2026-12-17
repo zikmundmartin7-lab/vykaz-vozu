@@ -1,0 +1,36 @@
+<!DOCTYPE html>
+<html lang="cs">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Dnešní čtečka a čtečka Googlu (ML Kit)</title>
+<style>
+  body { font: 15px/1.4 system-ui, sans-serif; margin: 16px; }
+  button { font-size: 15px; padding: 8px 14px; }
+  table { border-collapse: collapse; margin-top: 12px; }
+  td { border-bottom: 1px solid #ddd; padding: 3px 10px 3px 0; }
+</style>
+</head>
+<body>
+<h1>Dnešní čtečka a čtečka Googlu (ML Kit)</h1>
+<p>Postup v test/mlkit/POPIS.md. Snímky a výsledky ML Kit jsou v test/img/_mlkit.</p>
+<button id="spustit">Změřit</button> <span id="stav"></span>
+<table id="vysledek"></table>
+<script type="module">
+import { runOnnx, run } from './mereni.js';
+const stav = document.getElementById('stav');
+document.getElementById('spustit').onclick = async (e) => {
+  e.target.disabled = true;
+  try {
+    await runOnnx((n) => (stav.textContent = `dnešní čtečka: ${n} snímků`));
+    stav.textContent = 'hotovo';
+    document.getElementById('vysledek').innerHTML = Object.entries(await run())
+      .map(([k, v]) => `<tr><td>${k}</td><td>${v}</td></tr>`).join('');
+  } catch (err) {
+    stav.textContent = 'chyba: ' + err;
+  }
+  e.target.disabled = false;
+};
+</script>
+</body>
+</html>
