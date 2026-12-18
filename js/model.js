@@ -228,20 +228,23 @@ function numberBlocks(lines, tokens) {
       if (n !== 8) continue;
       const B = box(body[0]);
       const yb = cy(body[0]);
-      // dvojčíslí bývají menším písmem než tělo (na vozech TSI zhruba polovičním)
-      const near = pairs.filter((p) => p.li !== li && Math.max(p.h, h) / Math.min(p.h, h) < 2.6);
+      // dvojčíslí bývají menším písmem než tělo (na vozech TSI zhruba polovičním); obdélník těla bývá navíc vyšší než
+      // písmo (zasáhne i řádek nad ním) – proto pod sebou až 3,6× (od 18. 12., fotka 37f07d1d: „33“ 28 px nad tělem 97 px)
+      const near = pairs.filter((p) => p.li !== li && Math.max(p.h, h) / Math.min(p.h, h) < 3.6);
       const side = tokens.filter((p) => p.d.length === 2 && p.li !== li && (p.first || pairBox(p.li))
         && Math.max(p.h, h) / Math.min(p.h, h) < 2.6);
       // pod sebou: nad tělem, levý okraj do 1,5 výšky těla od levého okraje těla; řádky od sebe aspoň
-      // půl výšky svého písma, nejvýš 3 výšky těla
+      // 0,3 výšky obdélníku (do 18. 12. půl – obdélníky řádků bývají skoro dvakrát vyšší než rozestup řádků, fotka
+      // a2616291 „33 RIV“ / „80 D-TWA“ / „2742“ po 47 px s obdélníky 100–150 px), nejvýš 3 výšky těla
       const above = near.filter((p) => cy(p) < yb && Math.abs(box(p).x - B.x) < h * 1.5).sort((p, q) => cy(p) - cy(q));
       for (let k = 0; k + 1 < above.length; k++) {
         const [a, b] = [above[k], above[k + 1]];
-        if (cy(b) - cy(a) > a.h * 0.5 && yb - cy(b) > b.h * 0.5 && yb - cy(a) < h * 3) out.push([a, b, body]);
+        if (cy(b) - cy(a) > a.h * 0.3 && yb - cy(b) > b.h * 0.3 && yb - cy(a) < h * 3) out.push([a, b, body]);
       }
       // v jednom řádku: dvě dvojčíslí vlevo od těla ve stejné výšce (samostatné rámečky v pořadí zleva,
-      // pak dvojčíslí na začátku řádku těla „52 495 6 322-2“)
-      const left = [...side.filter((p) => Math.abs(cy(p) - yb) < Math.max(p.h, h) * 0.5 && box(p).x + box(p).w <= B.x + h * 0.3
+      // pak dvojčíslí na začátku řádku těla „52 495 6 322-2“); výška do 0,6 obdélníku – na mírně šikmé fotce bez
+      // narovnání je „31 54“ vlevo níž než tělo (od 18. 12., fotka 83a2af9c: o 55 px při obdélníku 108 px)
+      const left = [...side.filter((p) => Math.abs(cy(p) - yb) < Math.max(p.h, h) * 0.6 && box(p).x + box(p).w <= B.x + h * 0.3
         && B.x - box(p).x < Math.max(p.h, h) * 8).sort((p, q) => box(p).x - box(q).x || tokens.indexOf(p) - tokens.indexOf(q)),
       ...own.slice(0, i).filter((t) => t.d.length === 2)];
       if (left.length >= 2) out.push([left.at(-2), left.at(-1), body]);
